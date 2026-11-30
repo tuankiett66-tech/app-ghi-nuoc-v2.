@@ -1,7 +1,7 @@
-export const APPS_SCRIPT_V4_8 = `/**
- * GOOGLE APPS SCRIPT V4.8 (HỖ TRỢ TRA CỨU LỊCH SỬ NHIỀU THÁNG + VAT 22 CỘT) - HỆ THỐNG QUẢN LÝ TIỀN NƯỚC
- * - Nâng cấp từ V4.7: Thêm API action=get_customer_history giúp App tra cứu nhanh 3-12 tháng gần nhất của từng Mã KH từ các tab LichSu_*.
- * - Tự động tạo Tab Lịch sử cho cả 2 Bộ khi Chốt kỳ (LichSu_Bộ01_Ky_X_YYYY, LichSu_Bộ02_Ky_X_YYYY).
+export const APPS_SCRIPT_V4_9 = `/**
+ * GOOGLE APPS SCRIPT V4.9 (CHÈN LỊCH SỬ KẾ BÊN TAB CONFIG + TRA CỨU NHIỀU THÁNG + VAT 22 CỘT) - HỆ THỐNG QUẢN LÝ TIỀN NƯỚC
+ * - Nâng cấp V4.9: Khi tạo 2 Tab Lịch sử (Bộ 01 & Bộ 02), tự động di chuyển 2 Tab mới lên nằm ngay bên phải Tab Config (thay vì nằm cuối bên phải màn hình).
+ * - Hỗ trợ API action=get_customer_history giúp App tra cứu nhanh 3-12 tháng gần nhất của từng Mã KH từ các tab LichSu_*.
  * - Hỗ trợ 22 cột (A-V) trực tiếp trên Google Sheets bao gồm thông tin Hóa đơn điện tử (VAT).
  */
 
@@ -230,15 +230,21 @@ function doPost(e) {
         throw new Error("Không tìm thấy trang tính Danh bộ 1 hoặc Danh bộ 2 trong Google Sheets.");
       }
       
-      // 1. TỰ ĐỘNG SAO LƯU LỊCH SỬ CHO CẢ 2 BỘ TRƯỚC KHI CẬP NHẬT
+      const configSheet = findSheet(ss, SHEET_KEYS.CONFIG);
+      const anchorSheet = configSheet || sheet2 || sheet1;
+
+      // 1. TỰ ĐỘNG SAO LƯU LỊCH SỬ CHO CẢ 2 BỘ TRƯỚC KHI CẬP NHẬT (CHÈN NGAY KẾ BÊN TAB CONFIG)
       if (postData.archive_suffix) {
         const suffix = postData.archive_suffix;
-        try { archiveSheet(ss, sheet1, "LichSu_Bộ01_" + suffix); } catch(e1) {}
-        try { archiveSheet(ss, sheet2, "LichSu_Bộ02_" + suffix); } catch(e2) {}
+        try { archiveSheet(ss, sheet1, "LichSu_Bộ01_" + suffix, anchorSheet, 1); } catch(e1) {}
+        try { archiveSheet(ss, sheet2, "LichSu_Bộ02_" + suffix, anchorSheet, 2); } catch(e2) {}
+        try {
+          if (sheet1) ss.setActiveSheet(sheet1);
+        } catch(eAct) {}
       }
 
       // 2. Cập nhật cấu hình chung
-      try { updateConfig(findSheet(ss, SHEET_KEYS.CONFIG), postData.config); } catch(ec) {}
+      try { updateConfig(configSheet, postData.config); } catch(ec) {}
       
       // 3. Ghi dữ liệu mới nhất (đã reset cho kỳ mới) lên 2 trang tính làm việc chính
       var count1 = 0;
@@ -367,7 +373,7 @@ function updateOrInsertData(sheet, dataToUpdate) {
   return dataToUpdate.length;
 }
 
-function archiveSheet(ss, sourceSheet, targetName) {
+function archiveSheet(ss, sourceSheet, targetName, anchorSheet, offsetFromAnchor) {
   if (!sourceSheet) return;
   
   try {
@@ -385,6 +391,17 @@ function archiveSheet(ss, sourceSheet, targetName) {
       archivedSheet.setTabColor("#7f8c8d");
     } catch (e) {}
     SpreadsheetApp.flush();
+
+    if (anchorSheet) {
+      try {
+        var anchorIdx = anchorSheet.getIndex();
+        var totalSheets = ss.getSheets().length;
+        var targetPos = Math.min(totalSheets, Math.max(1, anchorIdx + (offsetFromAnchor || 1)));
+        ss.setActiveSheet(archivedSheet);
+        ss.moveActiveSheet(targetPos);
+        SpreadsheetApp.flush();
+      } catch (eMove) {}
+    }
   } catch (e) {}
 }
 
@@ -408,4 +425,5 @@ function updateConfig(sheet, config) {
 }
 `;
 
-export const APPS_SCRIPT_V4_6 = APPS_SCRIPT_V4_8;
+export const APPS_SCRIPT_V4_8 = APPS_SCRIPT_V4_9;
+export const APPS_SCRIPT_V4_6 = APPS_SCRIPT_V4_9;
