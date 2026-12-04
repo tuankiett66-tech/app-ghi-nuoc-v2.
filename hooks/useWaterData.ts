@@ -1,7 +1,7 @@
 
 import { useState, useEffect } from 'react';
 import { Customer, SystemConfig, WaterGroup, GroupMember, LossRecord, DailySupplyReading } from '../types';
-import { calculateRow, normalizeMonthYear, parseStringOrDateToNumber, safeJsonStringify, ensureUniqueIds, isDateStale } from '../utils';
+import { calculateRow, normalizeMonthYear, parseStringOrDateToNumber, safeJsonStringify, ensureUniqueIds, isDateStale, normalizeBankPayerText } from '../utils';
 
 export const useWaterData = () => {
   const [customers, setCustomersState] = useState<Customer[]>(() => {
@@ -273,6 +273,7 @@ export const useWaterData = () => {
         isZalo: c.isZalo,
         isZaloFriend: c.isZaloFriend,
         isProcessed: false,
+        payerFootprints: Array.isArray(c.payerFootprints) ? c.payerFootprints : [],
         note: '',
         updatedAt: undefined,
         recordDate: undefined
@@ -479,6 +480,33 @@ export const useWaterData = () => {
     return false;
   };
 
+  const addCustomerFootprint = (customerId: string, rawFootprint: string) => {
+    const clean = normalizeBankPayerText(rawFootprint);
+    if (!clean || clean.length < 3 || /^\d+$/.test(clean)) return;
+
+    setCustomers(prev => prev.map(c => {
+      if (c.id !== customerId) return c;
+      const existing = Array.isArray(c.payerFootprints) ? c.payerFootprints : [];
+      if (existing.some(fp => normalizeBankPayerText(fp) === clean)) return c;
+      return {
+        ...c,
+        payerFootprints: [...existing, clean]
+      };
+    }));
+  };
+
+  const removeCustomerFootprint = (customerId: string, footprint: string) => {
+    const normTarget = normalizeBankPayerText(footprint);
+    setCustomers(prev => prev.map(c => {
+      if (c.id !== customerId) return c;
+      const existing = Array.isArray(c.payerFootprints) ? c.payerFootprints : [];
+      return {
+        ...c,
+        payerFootprints: existing.filter(fp => normalizeBankPayerText(fp) !== normTarget)
+      };
+    }));
+  };
+
   return {
     customers, setCustomers,
     groups, setGroups,
@@ -489,6 +517,8 @@ export const useWaterData = () => {
     updateCustomer,
     addCustomer,
     deleteCustomer,
+    addCustomerFootprint,
+    removeCustomerFootprint,
     addGroup, updateGroup, deleteGroup,
     closePeriod,
     closeDailyPeriod,

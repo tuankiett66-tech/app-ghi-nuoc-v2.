@@ -1,6 +1,6 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { ChevronLeft, ChevronDown, Calendar, Pencil, QrCode, X, MessageCircle, Plus, CheckCheck, Copy, Trash2, FileText, Users, Search, ArrowRight, History, Loader2, TrendingUp, TrendingDown } from 'lucide-react';
+import { ChevronLeft, ChevronDown, Calendar, Pencil, QrCode, X, MessageCircle, Plus, CheckCheck, Copy, Trash2, FileText, Users, Search, ArrowRight, History, Loader2, TrendingUp, TrendingDown, Footprints } from 'lucide-react';
 import { Customer, CustomerHistoryRecord, SystemConfig, WaterGroup } from '../types';
 import { formatCurrency, parseSafe, copyToClipboard, getMeterStatus, normalizePhoneForZalo, openZaloChat, generateVietQrUrl, normalizeString } from '../utils';
 import { AlertTriangle, Clock } from 'lucide-react';
@@ -25,11 +25,13 @@ interface DetailViewProps {
   onQuickAddToGroup?: (customer: Customer, groupId: string) => void;
   onOpenGroup?: (groupId: string) => void;
   onFetchHistory?: (maKH: string, listType: 'list1' | 'list2', limit?: number) => Promise<{ status: string; totalHistoryTabs?: number; history?: CustomerHistoryRecord[]; message?: string }>;
+  onAddFootprint?: (customerId: string, footprint: string) => void;
+  onRemoveFootprint?: (customerId: string, footprint: string) => void;
   generateMsg: (c: Customer, ni: string, pi: string) => string;
 }
 
 export const DetailView: React.FC<DetailViewProps> = ({ 
-  customer, config, groups = [], onBack, onNavigate, onUpdate, onUpdateConfig, onClearAllRecordDates, onShowQr, onEditInfo, onDelete, onAddAfter, onCopyBill, onSendZalo, onShowCutoffNotice, onQuickCreateGroup, onQuickAddToGroup, onOpenGroup, onFetchHistory, generateMsg 
+  customer, config, groups = [], onBack, onNavigate, onUpdate, onUpdateConfig, onClearAllRecordDates, onShowQr, onEditInfo, onDelete, onAddAfter, onCopyBill, onSendZalo, onShowCutoffNotice, onQuickCreateGroup, onQuickAddToGroup, onOpenGroup, onFetchHistory, onAddFootprint, onRemoveFootprint, generateMsg 
 }) => {
   // Khoi tao state tu du lieu khach hang
   const [ni, setNi] = useState(customer.newIndex > 0 ? customer.newIndex.toString() : "");
@@ -56,6 +58,8 @@ export const DetailView: React.FC<DetailViewProps> = ({
   const [historyTotalTabs, setHistoryTotalTabs] = useState(0);
   const [historyLimit, setHistoryLimit] = useState<number>(3);
   const [copiedHistory, setCopiedHistory] = useState(false);
+  const [newFootprintInput, setNewFootprintInput] = useState("");
+  const [showAddFootprint, setShowAddFootprint] = useState(false);
 
   const customerGroups = useMemo(() => {
     return groups.filter(g =>
@@ -164,6 +168,8 @@ export const DetailView: React.FC<DetailViewProps> = ({
     setHistoryTotalTabs(0);
     setHistoryLimit(3);
     setCopiedHistory(false);
+    setNewFootprintInput("");
+    setShowAddFootprint(false);
   }, [customer.id, config.globalRecordDate]);
 
   const loadCustomerHistory = async (limitVal: number = historyLimit) => {
@@ -976,6 +982,84 @@ export const DetailView: React.FC<DetailViewProps> = ({
           >
             <Plus size={16}/> Kết bạn Zalo
           </button>
+        </div>
+
+        {/* DẤU CHÂN NGƯỜI CHUYỂN KHOẢN HỘ (NHIỀU NGƯỜI / 1 KHÁCH HÀNG) */}
+        <div className="bg-indigo-50/50 border border-indigo-200 rounded-2xl p-3.5 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-black uppercase text-indigo-800 flex items-center gap-1.5">
+              <Footprints size={15} className="text-indigo-600" />
+              Dấu chân người chuyển hộ ({customer.payerFootprints?.length || 0})
+            </span>
+            {onAddFootprint && (
+              <button
+                type="button"
+                onClick={() => setShowAddFootprint(!showAddFootprint)}
+                className="px-2.5 py-1 bg-indigo-600 text-white rounded-lg text-[10px] font-black uppercase active:scale-95 flex items-center gap-1"
+              >
+                <Plus size={12} /> Thêm tên CK
+              </button>
+            )}
+          </div>
+
+          {showAddFootprint && onAddFootprint && (
+            <div className="flex gap-1.5 pt-1">
+              <input
+                type="text"
+                value={newFootprintInput}
+                onChange={e => setNewFootprintInput(e.target.value)}
+                placeholder="VD: HO THI THUY LINH"
+                className="flex-1 bg-white border border-indigo-200 rounded-xl px-3 py-2 text-xs font-black uppercase text-slate-800 outline-none focus:border-indigo-500"
+                onKeyDown={e => {
+                  if (e.key === 'Enter' && newFootprintInput.trim()) {
+                    onAddFootprint(customer.id, newFootprintInput.trim());
+                    setNewFootprintInput("");
+                    setShowAddFootprint(false);
+                  }
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (newFootprintInput.trim()) {
+                    onAddFootprint(customer.id, newFootprintInput.trim());
+                    setNewFootprintInput("");
+                    setShowAddFootprint(false);
+                  }
+                }}
+                className="px-3 bg-emerald-600 text-white rounded-xl text-[10px] font-black uppercase active:scale-95 shrink-0"
+              >
+                Lưu
+              </button>
+            </div>
+          )}
+
+          {customer.payerFootprints && customer.payerFootprints.length > 0 ? (
+            <div className="flex flex-wrap gap-1.5">
+              {customer.payerFootprints.map((fp, idx) => (
+                <span
+                  key={`${fp}-${idx}`}
+                  className="inline-flex items-center gap-1 bg-white border border-indigo-200 text-indigo-900 text-[10px] font-black px-2.5 py-1 rounded-lg uppercase shadow-2xs"
+                >
+                  <span>{fp}</span>
+                  {onRemoveFootprint && (
+                    <button
+                      type="button"
+                      onClick={() => onRemoveFootprint(customer.id, fp)}
+                      className="text-slate-400 hover:text-rose-600 ml-0.5"
+                      title="Xóa dấu chân này"
+                    >
+                      <X size={12} />
+                    </button>
+                  )}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <p className="text-[10px] font-bold text-slate-500">
+              Chưa có dấu chân. Khi duyệt trên Sao kê VCB hoặc bấm "+ Thêm tên CK", App sẽ tự nhớ để kỳ sau khớp tự động.
+            </p>
+          )}
         </div>
 
         {/* THÔNG TIN HÓA ĐƠN VAT */}

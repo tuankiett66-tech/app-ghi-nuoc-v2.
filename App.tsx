@@ -14,7 +14,8 @@ import { GroupListView } from './components/GroupListView';
 import { GroupDetailView } from './components/GroupDetailView';
 import { VerifyView } from './components/VerifyView';
 import { WaterCutoffNoticeView } from './components/WaterCutoffNoticeView';
-import { normalizePhoneForZalo, openZaloChat, copyToClipboard, generateVietQrUrl, formatCurrency, exportToExcel, exportReserveFundToExcel, exportVatToExcel, parseExcelFile, calculateRow, normalizeString, suggestNextMaKH, getBillingMonthYear, normalizeDate, normalizeMonthYear, parseStringOrDateToNumber, getZaloBillingHeader, getCurrentPeriodSuffix, parseSafeBool, safeJsonStringify } from './utils';
+import { BankReconcileView } from './components/BankReconcileView';
+import { normalizePhoneForZalo, openZaloChat, copyToClipboard, generateVietQrUrl, formatCurrency, exportToExcel, exportReserveFundToExcel, exportVatToExcel, parseExcelFile, calculateRow, normalizeString, suggestNextMaKH, getBillingMonthYear, normalizeDate, normalizeMonthYear, parseStringOrDateToNumber, getZaloBillingHeader, getCurrentPeriodSuffix, parseSafeBool, safeJsonStringify, normalizeBankPayerText } from './utils';
 import { Customer, LossRecord } from './types';
 import { AlertTriangle } from 'lucide-react';
 
@@ -26,7 +27,7 @@ const App: React.FC = () => {
     activeTab, setActiveTab, 
     lossRecords, setLossRecords, addLossRecord, deleteLossRecord, updateLossRecord,
     dailySupplyReadings, setDailySupplyReadings, addDailyReading, deleteDailyReading, updateDailyReading, importDailyReadings,
-    updateCustomer, addCustomer, deleteCustomer, closePeriod, closeDailyPeriod, resetBankInfo
+    updateCustomer, addCustomer, deleteCustomer, addCustomerFootprint, removeCustomerFootprint, closePeriod, closeDailyPeriod, resetBankInfo
   } = useWaterData();
   
   const [view, setView] = useState<string>('list');
@@ -287,6 +288,7 @@ Nội dung: TT NUOC ${c.maKH}_${cleanName} (BAM GIU DE SAO CHEP)`;
             onShowVerify={() => navigateTo('verify')}
             onShowGroups={() => navigateTo('group_list')}
             onShowCutoffNotice={() => navigateTo('water_cutoff_notice')}
+            onShowBankReconcile={() => navigateTo('bank_reconcile')}
           />
           <ListView 
             customers={filtered} 
@@ -400,6 +402,14 @@ Nội dung: TT NUOC ${c.maKH}_${cleanName} (BAM GIU DE SAO CHEP)`;
             navigateTo('group_detail');
           }}
           onFetchHistory={fetchCustomerHistory}
+          onAddFootprint={(custId, fp) => {
+            addCustomerFootprint(custId, fp);
+            showToast(`Đã lưu dấu chân: ${normalizeBankPayerText(fp)}`);
+          }}
+          onRemoveFootprint={(custId, fp) => {
+            removeCustomerFootprint(custId, fp);
+            showToast(`Đã xóa dấu chân: ${fp}`);
+          }}
           generateMsg={generateMsg}
         />
       )}
@@ -588,6 +598,7 @@ Nội dung: TT NUOC ${c.maKH}_${cleanName} (BAM GIU DE SAO CHEP)`;
               alert("⚠️ Có lỗi xảy ra khi xuất báo cáo đăng ký VAT: " + (err?.message || err));
             }
           }}
+          onShowBankReconcile={() => navigateTo('bank_reconcile')}
         />
       )}
 
@@ -627,6 +638,69 @@ Nội dung: TT NUOC ${c.maKH}_${cleanName} (BAM GIU DE SAO CHEP)`;
           activeTab={activeTab}
           onBack={() => navigateTo(selectedId ? 'detail' : 'list', false)}
           onSelectCustomer={(id) => setSelectedId(id)}
+        />
+      )}
+
+      {view === 'bank_reconcile' && (
+        <BankReconcileView
+          customers={customers}
+          groups={groups}
+          config={config}
+          onBack={() => navigateTo('list')}
+          onApproveCustomerPayment={(customerId, paidAmount, footprintToAdd, txKey, txDateISO) => {
+            const target = customers.find(c => c.id === customerId);
+            if (!target) return;
+            const cleanFp = normalizeBankPayerText(footprintToAdd);
+            const existingFps = Array.isArray(target.payerFootprints) ? target.payerFootprints : [];
+            const nextFps = (cleanFp && cleanFp.length >= 3 && !/^\d+$/.test(cleanFp) && !existingFps.some(fp => normalizeBankPayerText(fp) === cleanFp))
+              ? [...existingFps, cleanFp]
+              : existingFps;
+
+            updateCustomer(customerId, {
+              paid: paidAmount,
+              isProcessed: true,
+              payerFootprints: nextFps
+            });
+
+            setConfig(prev => {
+              const keys = prev.reconciledBankKeys || [];
+              const nextKeys = keys.includes(txKey) ? keys : [...keys, txKey].slice(-500);
+              const nextLastDate = (!prev.lastReconcileDate || txDateISO > prev.lastReconcileDate) ? txDateISO : prev.lastReconcileDate;
+              return { ...prev, reconciledBankKeys: nextKeys, lastReconcileDate: nextLastDate };
+            });
+
+            showToast(`Đã thu ${target.maKH} - ${target.name}${cleanFp ? ` & lưu dấu chân "${cleanFp}"` : ''}!`);
+          }}
+          onApproveGroupPayment={(groupId, txKey, txDateISO) => {
+            handleMarkGroupPaid(groupId);
+            updateGroup(groupId, { isProcessed: true });
+            setConfig(prev => {
+              const keys = prev.reconciledBankKeys || [];
+              const nextKeys = keys.includes(txKey) ? keys : [...keys, txKey].slice(-500);
+              const nextLastDate = (!prev.lastReconcileDate || txDateISO > prev.lastReconcileDate) ? txDateISO : prev.lastReconcileDate;
+              return { ...prev, reconciledBankKeys: nextKeys, lastReconcileDate: nextLastDate };
+            });
+          }}
+          onSkipTransaction={(txKey, txDateISO) => {
+            setConfig(prev => {
+              const keys = prev.reconciledBankKeys || [];
+              const nextKeys = keys.includes(txKey) ? keys : [...keys, txKey].slice(-500);
+              const nextLastDate = (!prev.lastReconcileDate || txDateISO > prev.lastReconcileDate) ? txDateISO : prev.lastReconcileDate;
+              return { ...prev, reconciledBankKeys: nextKeys, lastReconcileDate: nextLastDate };
+            });
+            showToast("Đã ẩn giao dịch này (lần sau không hiện trùng)!");
+          }}
+          onConfirmBatchChecked={(txKeys, latestDateISO) => {
+            setConfig(prev => {
+              const set = new Set(prev.reconciledBankKeys || []);
+              txKeys.forEach(k => set.add(k));
+              const nextKeys = Array.from(set).slice(-500);
+              const nextLastDate = (!prev.lastReconcileDate || latestDateISO > prev.lastReconcileDate) ? latestDateISO : prev.lastReconcileDate;
+              return { ...prev, reconciledBankKeys: nextKeys, lastReconcileDate: nextLastDate };
+            });
+          }}
+          onBackupCloud={handleManualSave}
+          showToast={showToast}
         />
       )}
 

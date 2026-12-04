@@ -27,6 +27,7 @@ export interface Customer {
   vatEmail?: string;       // Email nhận hóa đơn VAT
   vatCompanyName?: string; // Tên công ty/Hộ kinh doanh VAT
   isVatRegistered?: boolean; // Đã đăng ký nhận hóa đơn VAT
+  payerFootprints?: string[]; // Danh sách dấu chân người thanh toán hộ (tên/SĐT không dấu)
   updatedAt?: number; // Thoi diem cap nhat gan nhat (timestamp)
 }
 
@@ -64,6 +65,8 @@ export interface SystemConfig {
   master2Initial?: number;
   masterInitialDate?: string;
   globalRecordDate?: string; // Ngày ghi nước thủ công toàn cục được giữ lại cho tất cả KH ghi sau
+  reconciledBankKeys?: string[]; // Danh sách khóa giao dịch sao kê NH đã tra soát/bỏ qua (chống trùng 30 ngày)
+  lastReconcileDate?: string;    // Mốc ngày cuối của lần tra soát sao kê trước (YYYY-MM-DD)
 }
 
 export interface LossRecord {
@@ -110,4 +113,50 @@ export interface CustomerHistoryRecord {
   note?: string;
 }
 
-export type ViewState = 'list' | 'edit' | 'detail' | 'quick_record' | 'config' | 'stats' | 'edit_customer' | 'add_customer' | 'edit_message_template' | 'group_list' | 'group_detail' | 'verify' | 'loss_management' | 'loss_daily_record' | 'loss_daily_history' | 'agent_view' | 'water_cutoff_notice';
+export interface BankStatementTx {
+  txKey: string;
+  rowIndex: number;
+  dateStr: string;
+  dateISO: string;
+  docNo: string;
+  credit: number;
+  balanceAfter: number;
+  detail: string;
+  extractedPayer: string;
+  extractedMaKHs: string[];
+}
+
+export interface BankStatementParseResult {
+  transactions: BankStatementTx[];
+  totalRowsScanned: number;
+  ignoredNonCreditOrInterest: number;
+  minDateISO: string;
+  maxDateISO: string;
+  accountNo?: string;
+}
+
+export interface BankReconcileCandidate {
+  type: 'customer' | 'group';
+  id: string;
+  maKH?: string;
+  listType?: 'list1' | 'list2';
+  name: string;
+  address?: string;
+  balance: number;
+  paid: number;
+  amount: number;
+  score: number;
+  reasons: string[];
+  footprints?: string[];
+}
+
+export type BankReconcileCategory = 'high_confidence' | 'amount_match' | 'matched_paid' | 'unmatched' | 'previously_reconciled';
+
+export interface BankReconcileItem {
+  tx: BankStatementTx;
+  category: BankReconcileCategory;
+  candidates: BankReconcileCandidate[];
+  matchedPaidCandidate?: BankReconcileCandidate;
+}
+
+export type ViewState = 'list' | 'edit' | 'detail' | 'quick_record' | 'config' | 'stats' | 'edit_customer' | 'add_customer' | 'edit_message_template' | 'group_list' | 'group_detail' | 'verify' | 'loss_management' | 'loss_daily_record' | 'loss_daily_history' | 'agent_view' | 'water_cutoff_notice' | 'bank_reconcile';

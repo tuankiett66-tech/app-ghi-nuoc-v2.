@@ -113,6 +113,8 @@ export const useWaterSync = ({
           master1Initial: parseStringOrDateToNumber(cleanConfig.master1Initial) || 0,
           master2Initial: parseStringOrDateToNumber(cleanConfig.master2Initial) || 0,
           masterInitialDate: normalizeDate(cleanConfig.masterInitialDate),
+          reconciledBankKeys: Array.isArray(extraData.reconciledBankKeys) ? extraData.reconciledBankKeys : prev.reconciledBankKeys,
+          lastReconcileDate: cleanConfig.lastReconcileDate || extraData.lastReconcileDate || prev.lastReconcileDate || "",
           lastSyncTime: Date.now(),
           lastSyncAction: 'download'
         }));
@@ -238,6 +240,14 @@ export const useWaterSync = ({
           const vatInfo = Array.isArray(extraData.vatRegistrations)
             ? extraData.vatRegistrations.find((x: any) => x.key === `list1:${maKH}`)
             : null;
+          const footprintInfo = Array.isArray(extraData.payerFootprints)
+            ? extraData.payerFootprints.find((x: any) => x.key === `list1:${maKH}`)
+            : null;
+          const existingLocal1 = customers.find(c => c.listType === 'list1' && c.maKH === maKH);
+          const mergedFootprints1 = Array.from(new Set([
+            ...(Array.isArray(footprintInfo?.footprints) ? footprintInfo.footprints : []),
+            ...(Array.isArray(existingLocal1?.payerFootprints) ? existingLocal1.payerFootprints : [])
+          ]));
 
           return calculateRow({
             id: `cust-${maKH}-${idx}-list1`,
@@ -264,6 +274,7 @@ export const useWaterSync = ({
             vatEmail: item.vatEmail !== undefined ? String(item.vatEmail || "").replace(/^'/, "") : (vatInfo?.email || ""),
             vatCompanyName: item.vatCompanyName !== undefined ? String(item.vatCompanyName || "").replace(/^'/, "") : (vatInfo?.company || ""),
             isVatRegistered: item.isVatRegistered !== undefined ? parseSafeBool(item.isVatRegistered) : (vatInfo ? !!vatInfo.registered : false),
+            payerFootprints: mergedFootprints1,
             updatedAt: parseFloat(item.updatedAt) || extraData.updatedAtMap?.[maKH] || 0
           }, result.config?.waterRate || config.waterRate);
         });
@@ -294,6 +305,14 @@ export const useWaterSync = ({
           const vatInfo = Array.isArray(extraData.vatRegistrations)
             ? extraData.vatRegistrations.find((x: any) => x.key === `list2:${maKH}`)
             : null;
+          const footprintInfo2 = Array.isArray(extraData.payerFootprints)
+            ? extraData.payerFootprints.find((x: any) => x.key === `list2:${maKH}`)
+            : null;
+          const existingLocal2 = customers.find(c => c.listType === 'list2' && c.maKH === maKH);
+          const mergedFootprints2 = Array.from(new Set([
+            ...(Array.isArray(footprintInfo2?.footprints) ? footprintInfo2.footprints : []),
+            ...(Array.isArray(existingLocal2?.payerFootprints) ? existingLocal2.payerFootprints : [])
+          ]));
 
           return calculateRow({
             id: `cust-${maKH}-${idx}-list2`,
@@ -320,6 +339,7 @@ export const useWaterSync = ({
             vatEmail: item.vatEmail !== undefined ? String(item.vatEmail || "").replace(/^'/, "") : (vatInfo?.email || ""),
             vatCompanyName: item.vatCompanyName !== undefined ? String(item.vatCompanyName || "").replace(/^'/, "") : (vatInfo?.company || ""),
             isVatRegistered: item.isVatRegistered !== undefined ? parseSafeBool(item.isVatRegistered) : (vatInfo ? !!vatInfo.registered : false),
+            payerFootprints: mergedFootprints2,
             updatedAt: parseFloat(item.updatedAt) || extraData.updatedAtMap?.[maKH] || 0
           }, result.config?.waterRate || config.waterRate);
         });
@@ -445,13 +465,19 @@ export const useWaterSync = ({
               .slice(0, 90),
             subMeters: customers.filter(c => c.isSubMeter).map(c => `${c.listType}:${c.maKH}`),
             recordDates: customers.filter(c => c.recordDate).map(c => ({ key: `${c.listType}:${c.maKH}`, date: c.recordDate })),
-            vatRegistrations: customers.filter(c => c.isVatRegistered || c.vatTaxCode || c.vatEmail).map(c => ({
+            vatRegistrations: sourceCustomers.filter(c => c.isVatRegistered || c.vatTaxCode || c.vatEmail).map(c => ({
               key: `${c.listType}:${c.maKH}`,
               taxCode: c.vatTaxCode || "",
               email: c.vatEmail || "",
               company: c.vatCompanyName || "",
               registered: !!c.isVatRegistered
-            }))
+            })),
+            payerFootprints: sourceCustomers.filter(c => Array.isArray(c.payerFootprints) && c.payerFootprints.length > 0).map(c => ({
+              key: `${c.listType}:${c.maKH}`,
+              footprints: c.payerFootprints
+            })),
+            reconciledBankKeys: (config.reconciledBankKeys || []).slice(-400),
+            lastReconcileDate: config.lastReconcileDate || ""
           });
 
           const configToBackup: Record<string, any> = {
@@ -465,7 +491,8 @@ export const useWaterSync = ({
             globalMessage: config.globalMessage,
             master1Initial: config.master1Initial || 0,
             master2Initial: config.master2Initial || 0,
-            masterInitialDate: config.masterInitialDate || ""
+            masterInitialDate: config.masterInitialDate || "",
+            lastReconcileDate: config.lastReconcileDate || ""
           };
 
           // Chia nhỏ extraSyncDataStr thành các phần nhỏ (mỗi phần tối đa 40,000 ký tự)

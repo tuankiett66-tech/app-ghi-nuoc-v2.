@@ -1,6 +1,6 @@
 
 import React, { useMemo, useState } from 'react';
-import { ChevronLeft, RefreshCcw, Download, Droplets, Calculator, CloudUpload } from 'lucide-react';
+import { ChevronLeft, RefreshCcw, Download, Droplets, Calculator, CloudUpload, Landmark } from 'lucide-react';
 import { Customer } from '../types';
 import { formatCurrency, getMeterStatus } from '../utils';
 import { AlertTriangle, Clock } from 'lucide-react';
@@ -15,9 +15,10 @@ interface StatsViewProps {
   onExportReserveFund?: (listType?: string) => void;
   onExportVat?: () => void;
   onSelectCustomer?: (id: string) => void;
+  onShowBankReconcile?: () => void;
 }
 
-export const StatsView: React.FC<StatsViewProps> = ({ customers, activeTab, onBack, onClosePeriod, onBackupHistory, onExport, onExportReserveFund, onExportVat, onSelectCustomer }) => {
+export const StatsView: React.FC<StatsViewProps> = ({ customers, activeTab, onBack, onClosePeriod, onBackupHistory, onExport, onExportReserveFund, onExportVat, onSelectCustomer, onShowBankReconcile }) => {
   const [masterMeter, setMasterMeter] = useState<string>('');
   const [compareMode, setCompareMode] = useState<'current' | 'all'>('all');
 
@@ -262,6 +263,27 @@ export const StatsView: React.FC<StatsViewProps> = ({ customers, activeTab, onBa
           <Download size={16}/> Xuất Excel ĐK VAT (Cả 2 Bộ)
         </button>
       </div>
+
+      {/* Tra soát sao kê ngân hàng Vietcombank */}
+      {onShowBankReconcile && (
+        <div className="bg-emerald-50 border-2 border-emerald-200 p-4 rounded-[2rem] shadow-xs mb-3">
+          <div className="flex items-center gap-2 mb-2 pb-1 border-b border-emerald-200">
+            <Landmark size={16} className="text-emerald-700" />
+            <p className="text-[10px] font-black text-emerald-900 uppercase tracking-widest">
+              Tra soát sao kê Vietcombank (15 ngày)
+            </p>
+          </div>
+          <p className="text-[11px] text-slate-600 font-bold leading-relaxed mb-3">
+            Nạp file Excel sao kê VCB để tìm khách chuyển khoản quên báo Zalo, tự lọc chống trùng file 30 ngày &amp; lưu dấu chân nhiều người chuyển hộ.
+          </p>
+          <button
+            onClick={onShowBankReconcile}
+            className="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-3 px-4 rounded-xl font-black uppercase flex justify-center items-center gap-2 shadow-md active:scale-95 border-b-4 border-emerald-800 text-[11px] tracking-wider"
+          >
+            <Landmark size={16} /> Mở Tra Soát Sao Kê VCB
+          </button>
+        </div>
+      )}
 
       <div className="space-y-3">
         <div className="grid grid-cols-2 gap-2">
