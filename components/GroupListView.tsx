@@ -1,5 +1,5 @@
 
-import React, { useState } from 'react';
+import React, { useState, useRef, useLayoutEffect, useEffect } from 'react';
 import { ChevronLeft, Users, Plus, Trash2, ArrowRight, X, Edit2, GripVertical, Settings2, Check, Search, Copy, CheckCheck, UserCheck } from 'lucide-react';
 import { WaterGroup, GroupMember, Customer, SystemConfig } from '../types';
 import {
@@ -23,6 +23,11 @@ interface GroupListViewProps {
   groups: WaterGroup[];
   customers: Customer[];
   config: SystemConfig;
+  selectedGroupId?: string | null;
+  lastOpenedGroupId?: string | null;
+  initialScrollTop?: number;
+  searchQuery?: string;
+  onSearchQueryChange?: (query: string) => void;
   onBack: () => void;
   onSelectGroup: (groupId: string) => void;
   onAddGroup: (name: string, members?: GroupMember[]) => void;
@@ -37,6 +42,7 @@ const SortableGroupItem = ({
   index,
   customers,
   config,
+  isSelected,
   onSelect, 
   onDelete, 
   onEdit, 
@@ -48,6 +54,7 @@ const SortableGroupItem = ({
   index: number;
   customers: Customer[];
   config: SystemConfig;
+  isSelected?: boolean;
   onSelect: (id: string) => void; 
   onDelete: (id: string, e: React.MouseEvent) => void;
   onEdit: (group: WaterGroup, e: React.MouseEvent) => void;
@@ -182,14 +189,16 @@ Nội dung: TT NUOC ${cleanGroupName}`;
 
   return (
     <div 
+      id={`group-card-${group.id}`}
       ref={setNodeRef} 
       style={style}
       onClick={() => !isSortMode && onSelect(group.id)} 
       className={`bg-white p-3.5 rounded-2xl shadow-sm border-2 transition-all duration-75 flex flex-col gap-3 group relative overflow-hidden select-none ${
         isSortMode ? 'border-dashed border-indigo-200' : 
         group.isProcessed ? 'border-emerald-500 bg-emerald-50/10' : 
+        isSelected ? 'border-indigo-400' :
         'border-white hover:border-slate-200'
-      } ${!isSortMode ? 'cursor-pointer active:bg-slate-50' : ''}`}
+      } ${!isSortMode && isSelected ? 'ring-2 ring-indigo-300/70' : ''} ${!isSortMode ? 'cursor-pointer active:bg-slate-50' : ''}`}
     >
       <div className="flex items-start gap-2.5 w-full">
         {isSortMode && (
@@ -321,14 +330,78 @@ Nội dung: TT NUOC ${cleanGroupName}`;
 };
 
 export const GroupListView: React.FC<GroupListViewProps> = ({ 
-    groups, customers, config, onBack, onSelectGroup, onAddGroup, onDeleteGroup, onUpdateGroup, onReorderGroups, onMarkGroupPaid 
+    groups, customers, config, selectedGroupId, lastOpenedGroupId, initialScrollTop = 0, searchQuery: controlledSearchQuery, onSearchQueryChange, onBack, onSelectGroup, onAddGroup, onDeleteGroup, onUpdateGroup, onReorderGroups, onMarkGroupPaid 
 }) => {
   const [showAddForm, setShowAddForm] = useState(false);
   const [isSortMode, setIsSortMode] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [newGroupName, setNewGroupName] = useState('');
   const [editName, setEditName] = useState('');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [internalSearchQuery, setInternalSearchQuery] = useState('');
+  const listContainerRef = useRef<HTMLDivElement>(null);
+  const prevSearchRef = useRef<string>('');
+
+  const searchQuery = controlledSearchQuery !== undefined ? controlledSearchQuery : internalSearchQuery;
+  const setSearchQuery = (q: string) => {
+    if (onSearchQueryChange) {
+      onSearchQueryChange(q);
+    } else {
+      setInternalSearchQuery(q);
+    }
+  };
+
+  useLayoutEffect(() => {
+    const container = listContainerRef.current;
+    if (!container) return;
+
+    const scrollToSelectedCard = () => {
+      if (!selectedGroupId) return false;
+      const cardEl = document.getElementById(`group-card-${selectedGroupId}`);
+      if (!cardEl) return false;
+      const cardRect = cardEl.getBoundingClientRect();
+      const containerRect = container.getBoundingClientRect();
+      container.scrollTop = Math.max(0, container.scrollTop + (cardRect.top - containerRect.top) - 12);
+      return true;
+    };
+
+    const shouldScrollToCard =
+      Boolean(selectedGroupId) &&
+      (initialScrollTop <= 0 || Boolean(lastOpenedGroupId && lastOpenedGroupId !== selectedGroupId));
+
+    if (shouldScrollToCard) {
+      scrollToSelectedCard();
+    } else if (initialScrollTop > 0) {
+      container.scrollTop = initialScrollTop;
+    }
+
+    const rafId = requestAnimationFrame(() => {
+      if (shouldScrollToCard) {
+        scrollToSelectedCard();
+      } else if (initialScrollTop > 0 && Math.abs(container.scrollTop - initialScrollTop) > 2) {
+        container.scrollTop = initialScrollTop;
+      }
+    });
+
+    return () => cancelAnimationFrame(rafId);
+  }, []);
+
+  // Khi người dùng xóa ô tìm kiếm về trống sau khi xem nhóm, cuộn thẳng đến nhóm đang chọn thay vì về đầu trang
+  useEffect(() => {
+    const prev = prevSearchRef.current;
+    prevSearchRef.current = searchQuery;
+    if (prev && !searchQuery && selectedGroupId) {
+      const timer = setTimeout(() => {
+        const container = listContainerRef.current;
+        const cardEl = document.getElementById(`group-card-${selectedGroupId}`);
+        if (container && cardEl) {
+          const cardRect = cardEl.getBoundingClientRect();
+          const containerRect = container.getBoundingClientRect();
+          container.scrollTop = Math.max(0, container.scrollTop + (cardRect.top - containerRect.top) - 12);
+        }
+      }, 20);
+      return () => clearTimeout(timer);
+    }
+  }, [searchQuery, selectedGroupId]);
 
   const filteredGroups = groups.filter((g, idx) => {
     const query = searchQuery.trim().toLowerCase();
@@ -490,7 +563,7 @@ export const GroupListView: React.FC<GroupListViewProps> = ({
         </div>
       )}
 
-      <div className="flex-1 overflow-y-auto p-4 space-y-3 pb-40">
+      <div id="group-list-container" ref={listContainerRef} className="relative flex-1 overflow-y-auto p-4 space-y-3 pb-40">
         <DndContext 
           sensors={sensors}
           collisionDetection={closestCenter}
@@ -508,6 +581,7 @@ export const GroupListView: React.FC<GroupListViewProps> = ({
                   group={group}
                   customers={customers}
                   config={config}
+                  isSelected={selectedGroupId === group.id}
                   index={originalIndex !== -1 ? originalIndex : 0}
                   isSortMode={isSortMode}
                   onSelect={onSelectGroup}

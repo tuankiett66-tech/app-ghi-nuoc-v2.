@@ -45,6 +45,22 @@ export const WaterCutoffNoticeView: React.FC<WaterCutoffNoticeViewProps> = ({
   const [noticeDateText, setNoticeDateText] = useState<string>(`Long Hậu  Ngày ${currentDay} tháng ${currentMonth} năm ${currentYear}`);
   const [agencyPhone, setAgencyPhone] = useState<string>('0942 444224');
   const [agencyAddress, setAgencyAddress] = useState<string>('số 21 Tỉnh lộ 826C, xã Long Hậu, huyện Cần Giuộc');
+  const [noticeRoundText, setNoticeRoundText] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem('water_cutoff_notice_round');
+      return saved !== null ? saved : 'THÔNG BÁO LẦN 1';
+    } catch {
+      return 'THÔNG BÁO LẦN 1';
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('water_cutoff_notice_round', noticeRoundText);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [noticeRoundText]);
 
   // Khách hàng hiện tại được chọn
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
@@ -155,8 +171,11 @@ export const WaterCutoffNoticeView: React.FC<WaterCutoffNoticeViewProps> = ({
     const accountNo = config.accountNo || '1066386342';
     const accountName = config.accountName || 'HKD TRAN NGOC TONG';
 
+    const cleanNoticeRound = noticeRoundText.trim().replace(/^\(|\)$/g, '').trim();
+    const zaloRoundLine = cleanNoticeRound ? `\n📌 ${cleanNoticeRound.toUpperCase()}` : '';
+
     if (zaloTemplateStyle === 'compact') {
-      return `⚠️ THÔNG BÁO TẠM NGỪNG CUNG CẤP NƯỚC
+      return `⚠️ THÔNG BÁO TẠM NGỪNG CUNG CẤP NƯỚC${zaloRoundLine}
 🏢 ĐẠI LÝ CẤP NƯỚC ẤP 4_LONG HẬU
 
 👤 Kính gửi: ${selectedCustomer.name} (Mã KH: ${selectedCustomer.maKH})
@@ -179,7 +198,7 @@ Trân trọng cảm ơn Quý khách!`;
     }
 
     // Mẫu chuẩn chi tiết đầy đủ (Bố cục đẹp, chuyên nghiệp, rành mạch từng khối)
-    return `🚨 THÔNG BÁO TẠM NGỪNG CUNG CẤP NƯỚC
+    return `🚨 THÔNG BÁO TẠM NGỪNG CUNG CẤP NƯỚC${zaloRoundLine}
 🏢 ĐẠI LÝ CẤP NƯỚC ẤP 4_LONG HẬU
 
 👤 Kính gửi: Ông/Bà ${selectedCustomer.name}
@@ -228,6 +247,10 @@ ${paidAmount > 0 ? `• Đã thanh toán: -${paidAmount.toLocaleString('vi-VN')}
   // Component render nội dung 1 bản thông báo khổ 1/2 A4 (Cỡ chữ chuẩn 12pt)
   const renderSingleNotice = (isCopyNotice: boolean = false) => {
     if (!selectedCustomer) return null;
+    const rawRound = noticeRoundText.trim();
+    const formattedRound = rawRound
+      ? (rawRound.startsWith('(') && rawRound.endsWith(')') ? rawRound : `(${rawRound})`)
+      : '';
 
     return (
       <div 
@@ -235,7 +258,7 @@ ${paidAmount > 0 ? `• Đã thanh toán: -${paidAmount.toLocaleString('vi-VN')}
         style={{ fontFamily: "'Times New Roman', Times, serif" }}
       >
         {/* PHẦN ĐẦU TRANG */}
-        <div className="grid grid-cols-2 gap-3 text-center items-start mb-2.5 print:mb-2">
+        <div className="grid grid-cols-2 gap-3 text-center items-start mb-2 print:mb-1.5">
           <div className="space-y-0.5">
             <p className="font-bold text-[12px] sm:text-[15px] print:text-[11.5pt] uppercase tracking-tight print:whitespace-nowrap">
               CÔNG TY CPCN NHÀ BÈ
@@ -256,10 +279,15 @@ ${paidAmount > 0 ? `• Đã thanh toán: -${paidAmount.toLocaleString('vi-VN')}
         </div>
 
         {/* TIÊU ĐỀ CHÍNH */}
-        <div className="text-center my-2 print:my-2">
+        <div className="text-center my-1.5 print:my-1">
           <h2 className="font-bold text-[16px] sm:text-[19px] print:text-[14pt] uppercase tracking-tight">
             GIẤY THÔNG BÁO TẠM NGỪNG CUNG CẤP NƯỚC
           </h2>
+          {formattedRound && (
+            <p className="font-bold italic text-[13px] sm:text-[15px] print:text-[11.5pt] uppercase tracking-tight mt-0.5 leading-tight">
+              {formattedRound}
+            </p>
+          )}
           {isCopyNotice && (
             <p className="text-[11px] italic text-slate-500 font-sans print:hidden">
               (Liên 2: Bản sao lưu đối chiếu)
@@ -347,7 +375,7 @@ ${paidAmount > 0 ? `• Đã thanh toán: -${paidAmount.toLocaleString('vi-VN')}
         </div>
 
         {/* CHỮ KÝ VÀ NGÀY THÁNG */}
-        <div className="grid grid-cols-2 gap-3 text-center mt-3 print:mt-3 pt-1 items-start text-[15px] sm:text-[16px] print:text-[12pt]">
+        <div className="grid grid-cols-2 gap-3 text-center mt-2.5 print:mt-2 pt-1 items-start text-[15px] sm:text-[16px] print:text-[12pt]">
           <div className="pt-1">
             <p className="font-bold italic">Trân Trọng</p>
           </div>
@@ -570,8 +598,8 @@ ${paidAmount > 0 ? `• Đã thanh toán: -${paidAmount.toLocaleString('vi-VN')}
           </div>
         </div>
 
-        {/* Thông tin nhanh về số lượng hộ nợ */}
-        <div className="flex items-center justify-between text-[11px] px-1 font-bold text-slate-500">
+        {/* Thông tin nhanh về số lượng hộ nợ & chọn nhanh Lần 1 / Lần 2 */}
+        <div className="flex items-center justify-between gap-2 flex-wrap text-[11px] px-1 font-bold text-slate-500">
           <div className="flex items-center gap-1.5 flex-wrap">
             <span className="text-rose-600 font-black">
               {debtorsList.length} hộ đang nợ tiền
@@ -581,6 +609,31 @@ ${paidAmount > 0 ? `• Đã thanh toán: -${paidAmount.toLocaleString('vi-VN')}
             <span className="text-indigo-600">
               {printMode === 'double' ? '2 bản/tờ A4 (nhân đôi để cắt)' : '1 bản (nửa tờ A4)'}
             </span>
+            <span className="text-slate-400">|</span>
+            <div className="inline-flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200 gap-0.5">
+              <button
+                type="button"
+                onClick={() => setNoticeRoundText('THÔNG BÁO LẦN 1')}
+                className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase transition-all ${
+                  noticeRoundText.trim().toUpperCase() === 'THÔNG BÁO LẦN 1'
+                    ? 'bg-rose-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Lần 1
+              </button>
+              <button
+                type="button"
+                onClick={() => setNoticeRoundText('THÔNG BÁO LẦN 2')}
+                className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase transition-all ${
+                  noticeRoundText.trim().toUpperCase() === 'THÔNG BÁO LẦN 2'
+                    ? 'bg-rose-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Lần 2
+              </button>
+            </div>
           </div>
 
           {selectedCustomer && (
@@ -721,6 +774,55 @@ ${paidAmount > 0 ? `• Đã thanh toán: -${paidAmount.toLocaleString('vi-VN')}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                <div className="sm:col-span-2 bg-rose-50/60 border border-rose-200/80 rounded-xl p-2.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <label className="block text-[10px] font-black text-rose-700 uppercase">
+                      Lần thông báo (Chọn nhanh hoặc sửa trực tiếp bên dưới)
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setNoticeRoundText('THÔNG BÁO LẦN 1')}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-black uppercase border transition-all ${
+                          noticeRoundText.trim().toUpperCase() === 'THÔNG BÁO LẦN 1'
+                            ? 'bg-rose-600 text-white border-rose-700 shadow-xs'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-rose-50'
+                        }`}
+                      >
+                        Thông báo lần 1
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setNoticeRoundText('THÔNG BÁO LẦN 2')}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-black uppercase border transition-all ${
+                          noticeRoundText.trim().toUpperCase() === 'THÔNG BÁO LẦN 2'
+                            ? 'bg-rose-600 text-white border-rose-700 shadow-xs'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-rose-50'
+                        }`}
+                      >
+                        Thông báo lần 2
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setNoticeRoundText('')}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold uppercase border transition-all ${
+                          noticeRoundText.trim() === ''
+                            ? 'bg-slate-700 text-white border-slate-800 shadow-xs'
+                            : 'bg-white text-slate-500 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        Không ghi
+                      </button>
+                    </div>
+                  </div>
+                  <input
+                    type="text"
+                    value={noticeRoundText}
+                    onChange={e => setNoticeRoundText(e.target.value)}
+                    placeholder="Gõ tùy chỉnh (Vd: THÔNG BÁO LẦN 1, THÔNG BÁO LẦN 2 - KHẨN...)"
+                    className="w-full bg-white p-2 rounded-xl border border-rose-200 font-bold text-slate-800 focus:border-rose-500 outline-none"
+                  />
+                </div>
                 <div>
                   <label className="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">Hạn thanh toán</label>
                   <input

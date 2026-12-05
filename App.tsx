@@ -71,6 +71,9 @@ const App: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const lastScrollId = useRef<string | null>(null);
   const listScrollTop = useRef<Record<string, number>>({ list1: 0, list2: 0 });
+  const groupListScrollTop = useRef<number>(0);
+  const lastOpenedGroupId = useRef<string | null>(null);
+  const [groupSearchQuery, setGroupSearchQuery] = useState<string>('');
 
   const handleManualSave = async () => {
     showToast("Đang tải dữ liệu lên Cloud...");
@@ -245,6 +248,12 @@ Nội dung: TT NUOC ${c.maKH}_${cleanName} (BAM GIU DE SAO CHEP)`;
         listScrollTop.current[activeTab] = listEl.scrollTop;
       }
     }
+    if (view === 'group_list') {
+      const groupListEl = document.getElementById('group-list-container');
+      if (groupListEl) {
+        groupListScrollTop.current = groupListEl.scrollTop;
+      }
+    }
     if (resetSearch) {
       setSearchQuery('');
       setIsSearchExpanded(false);
@@ -380,6 +389,7 @@ Nội dung: TT NUOC ${c.maKH}_${cleanName} (BAM GIU DE SAO CHEP)`;
           onQuickCreateGroup={(cust, groupName) => {
             const phone = cust.phoneTenant || cust.phone || '';
             const newGroup = addGroup(groupName, [{ maKH: cust.maKH, source: cust.listType }], phone);
+            lastOpenedGroupId.current = null;
             setSelectedGroupId(newGroup.id);
             navigateTo('group_detail');
             showToast(`Đã tạo nhóm "${groupName}" & thêm mã ${cust.maKH}!`);
@@ -398,6 +408,7 @@ Nội dung: TT NUOC ${c.maKH}_${cleanName} (BAM GIU DE SAO CHEP)`;
             }
           }}
           onOpenGroup={(groupId) => {
+            lastOpenedGroupId.current = null;
             setSelectedGroupId(groupId);
             navigateTo('group_detail');
           }}
@@ -421,8 +432,17 @@ Nội dung: TT NUOC ${c.maKH}_${cleanName} (BAM GIU DE SAO CHEP)`;
       {view === 'group_list' && (
         <GroupListView 
           groups={groups} customers={customers} config={config}
-          onBack={() => navigateTo('list')}
-          onSelectGroup={(id) => { setSelectedGroupId(id); navigateTo('group_detail'); }}
+          selectedGroupId={selectedGroupId}
+          lastOpenedGroupId={lastOpenedGroupId.current}
+          initialScrollTop={groupListScrollTop.current}
+          searchQuery={groupSearchQuery}
+          onSearchQueryChange={setGroupSearchQuery}
+          onBack={() => { setGroupSearchQuery(''); navigateTo('list'); }}
+          onSelectGroup={(id) => {
+            lastOpenedGroupId.current = id;
+            setSelectedGroupId(id);
+            navigateTo('group_detail');
+          }}
           onAddGroup={addGroup} onDeleteGroup={deleteGroup}
           onUpdateGroup={updateGroup}
           onReorderGroups={setGroups}
@@ -433,7 +453,7 @@ Nội dung: TT NUOC ${c.maKH}_${cleanName} (BAM GIU DE SAO CHEP)`;
       {view === 'group_detail' && activeGroup && (
         <GroupDetailView 
           group={activeGroup} customers={customers} config={config}
-          onBack={() => navigateTo('group_list')}
+          onBack={() => navigateTo('group_list', false)}
           onUpdateGroup={updateGroup}
           onMarkGroupPaid={handleMarkGroupPaid}
           onNavigate={(dir) => {
