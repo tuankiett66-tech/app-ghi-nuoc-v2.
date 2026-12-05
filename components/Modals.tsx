@@ -334,27 +334,97 @@ export const Modals: React.FC<ModalsProps> = ({ view, setView, addCustomer, upda
   }
 
   if (view === 'edit_msg') {
+    const highlightPreset1 = `━━━━━━━━━━━━━━━\n🔴 LƯU Ý QUAN TRỌNG: SAU KHI THANH TOÁN, QUÝ KHÁCH VUI LÒNG GỬI ẢNH CHI TIẾT GIAO DỊCH QUA ZALO ĐỂ EM ĐỐI SOÁT. CẢM ƠN! 📸\n━━━━━━━━━━━━━━━`;
+    const highlightPreset2 = `⚠️ NHỚ GỬI ẢNH CHỤP GIAO DỊCH QUA ZALO SAU KHI CHUYỂN KHOẢN ĐỂ EM XÁC NHẬN ĐÃ ĐÓNG TIỀN NHÉ! 📸🙏\n───────────────`;
+
+    const handleFrameCurrentText = () => {
+      const cleaned = (config.globalMessage || '')
+        .replace(/[━─═]+/g, '')
+        .replace(/^[🔴⚠️📸📌👉\s]+/u, '')
+        .replace(/[📸🙏\s]+$/u, '')
+        .trim();
+      const baseText = cleaned || 'SAU KHI THANH TOÁN, QUÝ KHÁCH VUI LÒNG GỬI ẢNH CHI TIẾT GIAO DỊCH QUA ZALO ĐỂ EM ĐỐI SOÁT. CẢM ƠN!';
+      setConfig({
+        ...config,
+        globalMessage: `━━━━━━━━━━━━━━━\n🔴 ${baseText.toUpperCase()} 📸\n━━━━━━━━━━━━━━━`
+      });
+    };
+
     return (
-      <div className="fixed inset-0 bg-white z-[200] p-6 pt-[calc(1.5rem+var(--sat))] flex flex-col animate-in slide-in-from-bottom">
-        <header className="flex justify-between items-center mb-8">
-          <h2 className="text-2xl font-black uppercase italic text-amber-700">Sửa mẫu thông báo</h2>
-          <button onClick={() => setView('list')} className="p-3 bg-slate-100 rounded-full text-slate-800 active:scale-90"><X size={24}/></button>
+      <div className="fixed inset-0 bg-white z-[200] p-4 sm:p-6 pt-[calc(1rem+var(--sat))] flex flex-col animate-in slide-in-from-bottom overflow-hidden">
+        <header className="flex justify-between items-center mb-3 shrink-0">
+          <div>
+            <h2 className="text-xl font-black uppercase italic text-amber-700">Sửa mẫu thông báo Zalo</h2>
+            <p className="text-[11px] font-bold text-slate-500">
+              Zalo không có in đậm (B) như Word — dùng <b>IN HOA + Icon đỏ + Khung</b> để khách không bỏ sót
+            </p>
+          </div>
+          <button onClick={() => setView('list')} className="p-2.5 bg-slate-100 rounded-full text-slate-800 active:scale-90 shrink-0"><X size={22}/></button>
         </header>
-        <p className="text-[11px] font-black text-slate-600 mb-3 uppercase tracking-wider ml-1">Nội dung này sẽ hiện ở cuối tin nhắn Zalo:</p>
-        <textarea 
-          className="w-full bg-slate-100 p-5 rounded-[2rem] border-2 border-slate-200 font-bold text-slate-800 text-[16px] flex-1 mb-8 outline-none focus:border-amber-500 shadow-inner" 
-          value={config.globalMessage} 
-          onChange={e => setConfig({...config, globalMessage: e.target.value})} 
-          autoComplete="one-time-code"
-          autoCorrect="off"
-          spellCheck="false"
-          readOnly={focusedField !== 'globalMessage'}
-          onFocus={() => setFocusedField('globalMessage')}
-          onTouchStart={() => setFocusedField('globalMessage')}
-          onMouseDown={() => setFocusedField('globalMessage')}
-          onBlur={() => setFocusedField(null)}
-        />
-        <button onClick={() => setView('list')} className="w-full bg-amber-500 text-white py-5 rounded-[1.8rem] font-black uppercase shadow-xl flex items-center justify-center gap-2 active:scale-95 border-b-4 border-amber-700 tracking-widest"><Save size={24} /> Lưu tin nhắn mẫu</button>
+
+        <div className="flex-1 overflow-y-auto space-y-3 pr-0.5 pb-4">
+          {/* Nút 1-chạm làm nổi bật */}
+          <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3 space-y-2">
+            <p className="text-[10px] font-black uppercase text-amber-800 tracking-wider">
+              ⚡ Chọn nhanh mẫu nổi bật 1-chạm:
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setConfig({ ...config, globalMessage: highlightPreset1 })}
+                className="px-3 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-[11px] font-black uppercase active:scale-95 transition-all shadow-xs"
+              >
+                🔴 Khung Đỏ + In Hoa (Khuyên dùng)
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfig({ ...config, globalMessage: highlightPreset2 })}
+                className="px-3 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-[11px] font-black uppercase active:scale-95 transition-all shadow-xs"
+              >
+                ⚠️ Ngắn gọn Dễ đọc
+              </button>
+              <button
+                type="button"
+                onClick={handleFrameCurrentText}
+                className="px-3 py-2 bg-white hover:bg-slate-50 text-slate-800 border border-amber-300 rounded-xl text-[11px] font-black uppercase active:scale-95 transition-all"
+              >
+                ✨ Đóng khung & IN HOA câu đang sửa
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-black text-slate-600 mb-1.5 uppercase tracking-wider ml-1">
+              Nội dung lời nhắn (có thể sửa trực tiếp):
+            </label>
+            <textarea 
+              rows={4}
+              className="w-full bg-slate-50 p-4 rounded-2xl border-2 border-slate-200 font-bold text-slate-800 text-[15px] outline-none focus:border-amber-500 shadow-inner leading-relaxed" 
+              value={config.globalMessage} 
+              onChange={e => setConfig({...config, globalMessage: e.target.value})} 
+              autoComplete="one-time-code"
+              autoCorrect="off"
+              spellCheck="false"
+              readOnly={focusedField !== 'globalMessage'}
+              onFocus={() => setFocusedField('globalMessage')}
+              onTouchStart={() => setFocusedField('globalMessage')}
+              onMouseDown={() => setFocusedField('globalMessage')}
+              onBlur={() => setFocusedField(null)}
+            />
+          </div>
+
+          {/* Xem trước thực tế trên Zalo */}
+          <div className="space-y-1.5">
+            <p className="text-[10px] font-black uppercase text-slate-500 tracking-wider ml-1">
+              👀 Xem trước khi khách đọc trên Zalo:
+            </p>
+            <div className="bg-[#e5f1ff] border border-blue-200 rounded-2xl p-3.5 text-[12.5px] leading-relaxed text-slate-900 whitespace-pre-wrap font-sans shadow-xs">
+              {`Tiền nước KỲ 11/2026_Ngày ghi chỉ số:5/12/2026.\nMÃ KH: 2011\nKH: NGUYỄN VĂN A\nSỐ: 973 - 970 = 3 m3 x 18.000 = 54.000\n\n${config.globalMessage.trim()}\n\n👉 THÔNG TIN CHUYỂN KHOẢN:\nNH: ${(config.bankId || 'VCB').toUpperCase()}\nSTK: ${config.accountNo || '1066386342'} (Bấm giữ để sao chép)`}
+            </div>
+          </div>
+        </div>
+
+        <button onClick={() => setView('list')} className="w-full bg-amber-500 text-white py-4 rounded-[1.5rem] font-black uppercase shadow-xl flex items-center justify-center gap-2 active:scale-95 border-b-4 border-amber-700 tracking-widest shrink-0 mt-2"><Save size={22} /> Lưu tin nhắn mẫu</button>
       </div>
     );
   }

@@ -190,8 +190,12 @@ SỐ: ${ni} - ${c.oldIndex} = ${vol} m3 x ${config.waterRate.toLocaleString('vi-
       msg += `CÒN LẠI: ${remaining.toLocaleString('vi-VN')}\n`;
     }
 
-    msg += `\n${config.globalMessage}
-👉 THÔNG TIN CHUYỂN KHOẢN:
+    const trimmedGlobalMsg = (config.globalMessage || '').trim();
+    if (trimmedGlobalMsg) {
+      msg += `\n${trimmedGlobalMsg}\n`;
+    }
+
+    msg += `\n👉 THÔNG TIN CHUYỂN KHOẢN:
 NH: ${bankId.toUpperCase()}
 STK: ${accountNo} (Bấm giữ để sao chép)
 TÊN: ${accountName}
