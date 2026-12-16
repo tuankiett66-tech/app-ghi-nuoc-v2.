@@ -89,6 +89,12 @@ export const BankReconcileView: React.FC<BankReconcileViewProps> = ({
   const [activeSubTab, setActiveSubTab] = useState<'high_confidence' | 'amount_match' | 'unmatched' | 'matched_paid'>('high_confidence');
   const [searchTxText, setSearchTxText] = useState<string>('');
 
+  // Bộ lọc phụ trực quan giúp thu hẹp nhanh trên 1.800 hộ
+  const [paidFilterMode, setPaidFilterMode] = useState<'all' | 'identity' | 'amount_only'>('all');
+  const [listFilter, setListFilter] = useState<'all' | 'list1' | 'list2'>('all');
+  const [amountBandFilter, setAmountBandFilter] = useState<'all' | 'under200' | '200to500' | 'over500'>('all');
+  const [onlyWithCodeOrPhone, setOnlyWithCodeOrPhone] = useState<boolean>(false);
+
   // State tìm kiếm thủ công theo từng giao dịch (cho trường hợp lệch tiền hoặc chuyển hộ lạ)
   const [manualSearchByTx, setManualSearchByTx] = useState<Record<string, string>>({});
   const [expandedDetailKeys, setExpandedDetailKeys] = useState<Set<string>>(new Set());
@@ -154,12 +160,52 @@ export const BankReconcileView: React.FC<BankReconcileViewProps> = ({
     return c;
   }, [reconcileResult.items]);
 
+  const paidSubCounts = useMemo(() => {
+    let identity = 0;
+    let amountOnly = 0;
+    reconcileResult.items.forEach(item => {
+      if (item.category === 'matched_paid') {
+        if (item.paidMatchConfidence === 'amount_only') amountOnly++;
+        else identity++;
+      }
+    });
+    return { identity, amountOnly, total: identity + amountOnly };
+  }, [reconcileResult.items]);
+
   const displayedItems = useMemo(() => {
     const qNorm = normalizeBankPayerText(searchTxText);
     const cleanNum = searchTxText.replace(/[.,\s]/g, '');
     return reconcileResult.items.filter(item => {
       if (item.category === 'previously_reconciled') return false;
       if (item.category !== activeSubTab) return false;
+
+      // Lọc con trong tab Đã có App (Khớp Tên/Mã/Dấu vs Chỉ khớp tiền)
+      if (activeSubTab === 'matched_paid' && paidFilterMode !== 'all') {
+        const isAmountOnly = item.paidMatchConfidence === 'amount_only';
+        if (paidFilterMode === 'identity' && isAmountOnly) return false;
+        if (paidFilterMode === 'amount_only' && !isAmountOnly) return false;
+      }
+
+      // Lọc theo Bộ 01 / Bộ 02
+      if (listFilter !== 'all') {
+        const hasInPaid = item.matchedPaidCandidate?.listType === listFilter;
+        const hasInCand = item.candidates.some(cd => cd.listType === listFilter);
+        const hasInHint = (item.sameAmountPaidHints || []).some(h => h.listType === listFilter);
+        if (!hasInPaid && !hasInCand && !hasInHint) return false;
+      }
+
+      // Lọc theo mức tiền
+      if (amountBandFilter === 'under200' && item.tx.credit >= 200000) return false;
+      if (amountBandFilter === '200to500' && (item.tx.credit < 200000 || item.tx.credit > 500000)) return false;
+      if (amountBandFilter === 'over500' && item.tx.credit <= 500000) return false;
+
+      // Lọc chỉ dòng có Mã KH hoặc SĐT trong nội dung CK
+      if (onlyWithCodeOrPhone) {
+        const hasCode = item.tx.extractedMaKHs.length > 0;
+        const hasPhone = (item.tx.extractedPhones || []).length > 0;
+        if (!hasCode && !hasPhone) return false;
+      }
+
       if (!qNorm && !cleanNum) return true;
       const inDetail = normalizeBankPayerText(item.tx.detail).includes(qNorm);
       const inPayer = normalizeBankPayerText(item.tx.extractedPayer).includes(qNorm);
@@ -173,9 +219,14 @@ export const BankReconcileView: React.FC<BankReconcileViewProps> = ({
         item.matchedPaidCandidate &&
         (normalizeBankPayerText(item.matchedPaidCandidate.name).includes(qNorm) ||
           (item.matchedPaidCandidate.maKH && item.matchedPaidCandidate.maKH.includes(cleanNum || qNorm)));
-      return Boolean(inDetail || inPayer || inAmount || inCand || inPaid);
+      const inHint = (item.sameAmountPaidHints || []).some(
+        h =>
+          normalizeBankPayerText(h.name).includes(qNorm) ||
+          (h.maKH && h.maKH.includes(cleanNum || qNorm))
+      );
+      return Boolean(inDetail || inPayer || inAmount || inCand || inPaid || inHint);
     });
-  }, [reconcileResult.items, activeSubTab, searchTxText]);
+  }, [reconcileResult.items, activeSubTab, paidFilterMode, listFilter, amountBandFilter, onlyWithCodeOrPhone, searchTxText]);
 
   const searchManualCandidates = (query: string): BankReconcileCandidate[] => {
     const qNorm = normalizeBankPayerText(query);
@@ -224,6 +275,11 @@ export const BankReconcileView: React.FC<BankReconcileViewProps> = ({
   const getCustomFootprint = (txKey: string, defaultPayer: string) => {
     return footprintInputs[txKey] !== undefined ? footprintInputs[txKey] : defaultPayer;
   };
+
+  const verifiedMatchedPaidKeys = useMemo(
+    () => reconcileResult.items.filter(i => i.category === 'matched_paid' && i.paidMatchConfidence !== 'amount_only').map(i => i.tx.txKey),
+    [reconcileResult.items]
+  );
 
   const totalMatchedPaidKeys = useMemo(
     () => reconcileResult.items.filter(i => i.category === 'matched_paid').map(i => i.tx.txKey),
@@ -458,47 +514,155 @@ export const BankReconcileView: React.FC<BankReconcileViewProps> = ({
               </button>
             </div>
 
-            {/* Ô lọc nhanh trong kết quả sao kê */}
-            <div className="relative">
-              <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                value={searchTxText}
-                onChange={e => setSearchTxText(e.target.value)}
-                placeholder="Lọc nhanh số tiền (216000), tên người CK, Mã KH..."
-                className="w-full bg-white border border-slate-200 rounded-xl pl-9 pr-9 py-2.5 text-xs font-bold text-slate-800 outline-none focus:border-emerald-500 shadow-xs"
-              />
-              {searchTxText && (
+            {/* Ô lọc nhanh & bộ lọc thuộc tính */}
+            <div className="space-y-2">
+              <div className="relative">
+                <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={searchTxText}
+                  onChange={e => setSearchTxText(e.target.value)}
+                  placeholder="Lọc nhanh số tiền (216000), tên người CK, Mã KH..."
+                  className="w-full bg-white border border-slate-200 rounded-xl pl-9 pr-9 py-2.5 text-xs font-bold text-slate-800 outline-none focus:border-emerald-500 shadow-xs"
+                />
+                {searchTxText && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchTxText('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-rose-500 p-1"
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+
+              {/* Thanh Bộ lọc nhanh (Bộ / Mức tiền / Mã-SĐT) */}
+              <div className="flex items-center gap-1.5 flex-wrap text-[10px] font-black uppercase">
+                <div className="flex bg-white border border-slate-200 rounded-lg p-0.5">
+                  {(['all', 'list1', 'list2'] as const).map(lf => (
+                    <button
+                      key={lf}
+                      type="button"
+                      onClick={() => setListFilter(lf)}
+                      className={`px-2 py-1 rounded-md transition-all ${
+                        listFilter === lf ? 'bg-blue-600 text-white' : 'text-slate-600'
+                      }`}
+                    >
+                      {lf === 'all' ? '2 Bộ' : lf === 'list1' ? 'Bộ 01' : 'Bộ 02'}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex bg-white border border-slate-200 rounded-lg p-0.5">
+                  {([
+                    { id: 'all', label: 'Mọi tiền' },
+                    { id: 'under200', label: '<200k' },
+                    { id: '200to500', label: '200-500k' },
+                    { id: 'over500', label: '>500k' }
+                  ] as const).map(ab => (
+                    <button
+                      key={ab.id}
+                      type="button"
+                      onClick={() => setAmountBandFilter(ab.id)}
+                      className={`px-2 py-1 rounded-md transition-all ${
+                        amountBandFilter === ab.id ? 'bg-slate-800 text-white' : 'text-slate-600'
+                      }`}
+                    >
+                      {ab.label}
+                    </button>
+                  ))}
+                </div>
+
                 <button
                   type="button"
-                  onClick={() => setSearchTxText('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-rose-500 p-1"
+                  onClick={() => setOnlyWithCodeOrPhone(!onlyWithCodeOrPhone)}
+                  className={`px-2.5 py-1.5 rounded-lg border transition-all ${
+                    onlyWithCodeOrPhone
+                      ? 'bg-amber-500 text-white border-amber-600'
+                      : 'bg-white text-slate-600 border-slate-200'
+                  }`}
                 >
-                  <X size={14} />
+                  Có Mã KH / SĐT
                 </button>
+              </div>
+
+              {/* Bộ lọc con riêng cho Tab Đã có App */}
+              {activeSubTab === 'matched_paid' && paidSubCounts.total > 0 && (
+                <div className="flex items-center gap-1.5 flex-wrap bg-emerald-50/70 border border-emerald-200 p-2 rounded-xl text-[10px] font-black uppercase">
+                  <button
+                    type="button"
+                    onClick={() => setPaidFilterMode('all')}
+                    className={`px-2.5 py-1 rounded-lg border ${
+                      paidFilterMode === 'all'
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-700 border-slate-200'
+                    }`}
+                  >
+                    Tất cả ({paidSubCounts.total})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPaidFilterMode('identity')}
+                    className={`px-2.5 py-1 rounded-lg border ${
+                      paidFilterMode === 'identity'
+                        ? 'bg-emerald-600 text-white border-emerald-700'
+                        : 'bg-white text-emerald-700 border-emerald-200'
+                    }`}
+                  >
+                    ✅ Khớp Tên/Mã/SĐT/Dấu ({paidSubCounts.identity})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPaidFilterMode('amount_only')}
+                    className={`px-2.5 py-1 rounded-lg border ${
+                      paidFilterMode === 'amount_only'
+                        ? 'bg-amber-500 text-white border-amber-600'
+                        : 'bg-white text-amber-700 border-amber-200'
+                    }`}
+                  >
+                    ⚠️ Chỉ khớp tiền ({paidSubCounts.amountOnly})
+                  </button>
+                </div>
               )}
             </div>
 
-            {/* Nút khóa sổ hàng loạt cho tab Đã có App */}
+            {/* Nút khóa sổ an toàn cho tab Đã có App */}
             {activeSubTab === 'matched_paid' && totalMatchedPaidKeys.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  onConfirmBatchChecked(totalMatchedPaidKeys, dateTo || parseResult.maxDateISO);
-                  showToast(`Đã khóa sổ ${totalMatchedPaidKeys.length} giao dịch khớp App để lần sau không hiện lại!`);
-                }}
-                className="w-full bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-2 border-emerald-200 py-2.5 px-3 rounded-xl font-black uppercase text-[11px] flex items-center justify-center gap-1.5 active:scale-95"
-              >
-                <CheckCheck size={16} />
-                <span>Xác nhận & Lưu khóa sổ {totalMatchedPaidKeys.length} dòng đã khớp App</span>
-              </button>
+              <div className="space-y-1.5">
+                {verifiedMatchedPaidKeys.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onConfirmBatchChecked(verifiedMatchedPaidKeys, dateTo || parseResult.maxDateISO);
+                      showToast(`Đã khóa sổ ${verifiedMatchedPaidKeys.length} dòng khớp chuẩn Tên/Mã/SĐT/Dấu chân!`);
+                    }}
+                    className="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 px-3 rounded-xl font-black uppercase text-[11px] flex items-center justify-center gap-1.5 active:scale-95 shadow-sm"
+                  >
+                    <CheckCheck size={16} />
+                    <span>Khóa sổ nhanh {verifiedMatchedPaidKeys.length} dòng khớp chuẩn (Đúng Tên/Mã/Dấu)</span>
+                  </button>
+                )}
+                {paidSubCounts.amountOnly > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!confirm(`Có ${paidSubCounts.amountOnly} dòng CHỈ KHỚP TIỀN + NGÀY (khác tên người CK). Bạn chắc chắn muốn khóa sổ cả ${totalMatchedPaidKeys.length} dòng?`)) return;
+                      onConfirmBatchChecked(totalMatchedPaidKeys, dateTo || parseResult.maxDateISO);
+                      showToast(`Đã khóa sổ toàn bộ ${totalMatchedPaidKeys.length} dòng Đã có App!`);
+                    }}
+                    className="w-full bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 py-2 px-3 rounded-xl font-black uppercase text-[10px] flex items-center justify-center gap-1.5 active:scale-95"
+                  >
+                    <span>Khóa sổ cả {paidSubCounts.amountOnly} dòng chỉ khớp tiền (khi đã rà xong)</span>
+                  </button>
+                )}
+              </div>
             )}
 
             {/* Danh sách giao dịch */}
             <div className="space-y-3">
               {displayedItems.length === 0 ? (
                 <div className="bg-white border border-slate-200 rounded-2xl p-6 text-center text-xs font-bold text-slate-400">
-                  Không có giao dịch nào trong mục này.
+                  Không có giao dịch nào phù hợp bộ lọc trong mục này.
                 </div>
               ) : (
                 displayedItems.map(item => {
@@ -552,37 +716,93 @@ export const BankReconcileView: React.FC<BankReconcileViewProps> = ({
 
                       {/* Tab Đã có trên App */}
                       {item.category === 'matched_paid' && item.matchedPaidCandidate && (
-                        <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 space-y-1.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="min-w-0">
-                              <p className="text-xs font-black text-emerald-900 uppercase truncate">
-                                [{item.matchedPaidCandidate.listType === 'list2' ? 'Bộ 2' : 'Bộ 1'}] {item.matchedPaidCandidate.maKH} - {item.matchedPaidCandidate.name}
+                        item.paidMatchConfidence === 'amount_only' ? (
+                          <div className="bg-amber-50 border border-amber-200 rounded-xl p-2.5 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="text-[10px] font-black text-amber-800 uppercase">
+                                ⚠️ Chưa trùng tên người CK — Có {(item.sameAmountPaidHints || [item.matchedPaidCandidate]).length} hộ đã thu cùng {formatCurrency(tx.credit)} (±3 ngày):
                               </p>
-                              <p className="text-[10px] font-bold text-emerald-700">
-                                Đã thu trên App: {formatCurrency(item.matchedPaidCandidate.paid)} • {item.matchedPaidCandidate.reasons.join(' + ')}
-                              </p>
+                              <button
+                                type="button"
+                                onClick={() => onConfirmBatchChecked([tx.txKey], tx.dateISO)}
+                                className="px-2.5 py-1 bg-slate-800 text-white rounded-lg text-[10px] font-black uppercase shrink-0 active:scale-95"
+                              >
+                                Chỉ khóa dòng
+                              </button>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (customFootprint) {
-                                  onApproveCustomerPayment(
-                                    item.matchedPaidCandidate!.id,
-                                    item.matchedPaidCandidate!.paid,
-                                    customFootprint,
-                                    tx.txKey,
-                                    tx.dateISO
-                                  );
-                                } else {
-                                  onConfirmBatchChecked([tx.txKey], tx.dateISO);
-                                }
-                              }}
-                              className="px-2.5 py-1.5 bg-emerald-600 text-white rounded-lg text-[10px] font-black uppercase shrink-0 active:scale-95"
-                            >
-                              Khóa & Lưu dấu chân
-                            </button>
+                            <div className="space-y-1">
+                              {(item.sameAmountPaidHints && item.sameAmountPaidHints.length > 0
+                                ? item.sameAmountPaidHints
+                                : [item.matchedPaidCandidate]
+                              ).map(hint => (
+                                <div key={hint.id} className="flex items-center justify-between gap-2 bg-white border border-amber-100 rounded-lg p-2">
+                                  <div className="min-w-0">
+                                    <p className="text-[11px] font-black text-slate-800 uppercase truncate">
+                                      [{hint.listType === 'list2' ? 'Bộ 2' : 'Bộ 1'}] {hint.maKH} - {hint.name}
+                                    </p>
+                                    <p className="text-[10px] font-bold text-slate-500">
+                                      Đã thu: {formatCurrency(hint.paid)} • {hint.reasons.join(' + ')}
+                                    </p>
+                                  </div>
+                                  {customFootprint && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        onApproveCustomerPayment(
+                                          hint.id,
+                                          hint.paid,
+                                          customFootprint,
+                                          tx.txKey,
+                                          tx.dateISO
+                                        );
+                                      }}
+                                      className="px-2 py-1.5 bg-amber-600 text-white rounded-lg text-[9px] font-black uppercase shrink-0 active:scale-95"
+                                    >
+                                      Đúng hộ này (Lưu dấu)
+                                    </button>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
                           </div>
-                        </div>
+                        ) : (
+                          <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="text-xs font-black text-emerald-900 uppercase truncate">
+                                  ✅ [{item.matchedPaidCandidate.listType === 'list2' ? 'Bộ 2' : 'Bộ 1'}] {item.matchedPaidCandidate.maKH} - {item.matchedPaidCandidate.name}
+                                </p>
+                                <p className="text-[10px] font-bold text-emerald-700">
+                                  Đã thu trên App: {formatCurrency(item.matchedPaidCandidate.paid)} • {item.matchedPaidCandidate.reasons.join(' + ')}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (
+                                    customFootprint &&
+                                    normalizeBankPayerText(customFootprint) !== normalizeBankPayerText(item.matchedPaidCandidate!.name)
+                                  ) {
+                                    onApproveCustomerPayment(
+                                      item.matchedPaidCandidate!.id,
+                                      item.matchedPaidCandidate!.paid,
+                                      customFootprint,
+                                      tx.txKey,
+                                      tx.dateISO
+                                    );
+                                  } else {
+                                    onConfirmBatchChecked([tx.txKey], tx.dateISO);
+                                  }
+                                }}
+                                className="px-2.5 py-1.5 bg-emerald-600 text-white rounded-lg text-[10px] font-black uppercase shrink-0 active:scale-95"
+                              >
+                                {customFootprint && normalizeBankPayerText(customFootprint) !== normalizeBankPayerText(item.matchedPaidCandidate.name)
+                                  ? 'Khóa & Lưu dấu'
+                                  : 'Khóa dòng'}
+                              </button>
+                            </div>
+                          </div>
+                        )
                       )}
 
                       {/* Các tab cần xử lý: Khớp cao / Lọc số tiền / Khác */}
@@ -704,6 +924,31 @@ export const BankReconcileView: React.FC<BankReconcileViewProps> = ({
                                   </div>
                                 );
                               })}
+                            </div>
+                          )}
+
+                          {/* Gợi ý hộ ĐÃ THU trùng số tiền ±3 ngày (giúp phân biệt khi chuyển khoản hộ khác tên) */}
+                          {item.sameAmountPaidHints && item.sameAmountPaidHints.length > 0 && (
+                            <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-2 space-y-1">
+                              <p className="text-[10px] font-black uppercase text-amber-800">
+                                💡 Lưu ý: Cũng có {item.sameAmountPaidHints.length} hộ ĐÃ THU trên App đúng {formatCurrency(tx.credit)} (±3 ngày):
+                              </p>
+                              {item.sameAmountPaidHints.map(hint => (
+                                <div key={hint.id} className="flex items-center justify-between gap-2 bg-white border border-amber-100 rounded-lg px-2 py-1.5">
+                                  <span className="text-[10px] font-bold text-slate-700 truncate">
+                                    [{hint.listType === 'list2' ? 'B2' : 'B1'}-{hint.maKH}] {hint.name} ({hint.reasons.slice(0, 2).join(', ')})
+                                  </span>
+                                  {customFootprint && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onApproveCustomerPayment(hint.id, hint.paid, customFootprint, tx.txKey, tx.dateISO)}
+                                      className="px-2 py-1 bg-amber-600 text-white rounded text-[9px] font-black uppercase shrink-0 active:scale-95"
+                                    >
+                                      Là hộ này (Lưu dấu)
+                                    </button>
+                                  )}
+                                </div>
+                              ))}
                             </div>
                           )}
 

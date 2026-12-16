@@ -675,10 +675,15 @@ Nội dung: TT NUOC ${c.maKH}_${cleanName} (BAM GIU DE SAO CHEP)`;
             const target = customers.find(c => c.id === customerId);
             if (!target) return;
             const cleanFp = normalizeBankPayerText(footprintToAdd);
+            const targetNameNorm = normalizeBankPayerText(target.name);
             const existingFps = Array.isArray(target.payerFootprints) ? target.payerFootprints : [];
-            const nextFps = (cleanFp && cleanFp.length >= 3 && !/^\d+$/.test(cleanFp) && !existingFps.some(fp => normalizeBankPayerText(fp) === cleanFp))
-              ? [...existingFps, cleanFp]
-              : existingFps;
+            const shouldAddFp =
+              Boolean(cleanFp) &&
+              cleanFp.length >= 3 &&
+              !/^\d+$/.test(cleanFp) &&
+              cleanFp !== targetNameNorm &&
+              !existingFps.some(fp => normalizeBankPayerText(fp) === cleanFp);
+            const nextFps = shouldAddFp ? [...existingFps, cleanFp] : existingFps;
 
             updateCustomer(customerId, {
               paid: paidAmount,
@@ -693,7 +698,7 @@ Nội dung: TT NUOC ${c.maKH}_${cleanName} (BAM GIU DE SAO CHEP)`;
               return { ...prev, reconciledBankKeys: nextKeys, lastReconcileDate: nextLastDate };
             });
 
-            showToast(`Đã thu ${target.maKH} - ${target.name}${cleanFp ? ` & lưu dấu chân "${cleanFp}"` : ''}!`);
+            showToast(`Đã thu ${target.maKH} - ${target.name}${shouldAddFp ? ` & lưu dấu chân "${cleanFp}"` : ''}!`);
           }}
           onApproveGroupPayment={(groupId, txKey, txDateISO) => {
             handleMarkGroupPaid(groupId);

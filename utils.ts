@@ -1554,7 +1554,13 @@ const BANK_NOISE_STOPWORDS = new Set([
   "NHAN", "TU", "TOI", "DEN", "SO", "TAI", "MBVCB", "IBT", "IBFT", "VCB", "VND",
   "TGTT", "PARTNER", "DIRECT", "DEBITS", "MSE", "HKD", "TRAN", "NGOC", "TONG",
   "NGUYEN", "THI", "VAN", "ANH", "MINH", "HONG", "HOA", "HOANG", "LE", "PHAM",
-  "HUYNH", "VO", "DANG", "BUI", "DO", "HO", "NGO", "DUONG", "LY"
+  "HUYNH", "VO", "DANG", "BUI", "DO", "HO", "NGO", "DUONG", "LY", "PHAN", "VU"
+]);
+
+const COMMON_VN_SURNAMES_AND_MIDDLE = new Set([
+  "NGUYEN", "TRAN", "LE", "PHAM", "HOANG", "HUYNH", "PHAN", "VU", "VO",
+  "DANG", "BUI", "DO", "HO", "NGO", "DUONG", "LY", "DINH", "TRINH", "TRUONG",
+  "THI", "VAN"
 ]);
 
 const cleanExtractedPayer = (raw: string): string => {
@@ -1580,6 +1586,12 @@ const cleanExtractedPayer = (raw: string): string => {
 
   if (s.length < 3 || /^\d+$/.test(s)) return "";
   return s.slice(0, 60).trim();
+};
+
+const getPhoneLast9List = (rawPhone: any): string[] => {
+  const digits = String(rawPhone || "").replace(/\D/g, "");
+  if (digits.length < 9) return [];
+  return [digits.slice(-9)];
 };
 
 export const extractBankTxMeta = (detail: string, validMaKhsSet?: Set<string>) => {
@@ -1630,24 +1642,18 @@ export const extractBankTxMeta = (detail: string, validMaKhsSet?: Set<string>) =
     payerCandidate = cleanExtractedPayer(afterPrefix);
   }
 
-  // Trích xuất Mã KH (loại bỏ ngày YYYYMMDD, giờ HHMMSS, số >= 6 chữ số như STK / BIN Napas / FT)
-  const strippedForCodes = upperRaw
-    .replace(/\b\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4}\b/g, " ")
-    .replace(/\b20\d{6}\b/g, " ")
-    .replace(/\b\d{6,}\b/g, " ");
+  // Trích xuất SĐT 9-10 số xuất hiện trong nội dung CK (Zalo/Direct Debits thường kèm SĐT người chuyển)
+  const phoneSet = new Set<string>();
+  const phoneMatches = upperRaw.matchAll(/(?:^|[^0-9])((?:84|0)[35789]\d{8})(?=[^0-9]|$)/g);
+  for (const pm of phoneMatches) {
+    if (pm[1]) phoneSet.add(pm[1].slice(-9));
+  }
 
-  const tokenNumbers = strippedForCodes.match(/\b\d{2,5}\b/g) || [];
+  // Trích xuất Mã KH: loại bỏ ngày dd/mm/yyyy, dd/mm, tháng/năm T12/2026, 11/2026, KY 12 2026, giờ HH:MM, số >= 6 chữ số
   const maKHSet = new Set<string>();
-  tokenNumbers.forEach(num => {
-    if (validMaKhsSet && validMaKhsSet.size > 0) {
-      if (validMaKhsSet.has(num)) maKHSet.add(num);
-    } else if (num.length >= 3 && num.length <= 5) {
-      maKHSet.add(num);
-    }
-  });
 
-  // Nếu có từ khóa rõ "KH 123" / "MA 123" / "TT NUOC 123" mà chưa vào set
-  const explicitMatches = strippedForCodes.matchAll(/(?:MA\s*KH|KH|MA|TT\s*NUOC|NUOC)\s*[:._-]?\s*(\d{1,5})\b/g);
+  // Ưu tiên bắt trước khi strip nếu ghi rõ "MA KH 2026" hoặc "TT NUOC 2026"
+  const explicitMatches = upperRaw.matchAll(/(?:MA\s*KH|KH|MA|TT\s*NUOC|NUOC)\s*[:._-]?\s*(\d{1,5})\b/g);
   for (const m of explicitMatches) {
     if (m[1]) {
       if (!validMaKhsSet || validMaKhsSet.size === 0 || validMaKhsSet.has(m[1])) {
@@ -1656,9 +1662,29 @@ export const extractBankTxMeta = (detail: string, validMaKhsSet?: Set<string>) =
     }
   }
 
+  const strippedForCodes = upperRaw
+    .replace(/\b\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4}\b/g, " ")
+    .replace(/\b(?:T|THANG|KY|NAM)\s*\d{0,2}\s*[\/.\s-]?\s*202\d\b/g, " ")
+    .replace(/\b\d{1,2}[\/.\-]202\d\b/g, " ")
+    .replace(/\b\d{1,2}[\/-]\d{1,2}\b/g, " ")
+    .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, " ")
+    .replace(/\b20\d{6}\b/g, " ")
+    .replace(/\b\d{6,}\b/g, " ")
+    .replace(/\b202[0-9]\b/g, " ");
+
+  const tokenNumbers = strippedForCodes.match(/\b\d{2,5}\b/g) || [];
+  tokenNumbers.forEach(num => {
+    if (validMaKhsSet && validMaKhsSet.size > 0) {
+      if (validMaKhsSet.has(num)) maKHSet.add(num);
+    } else if (num.length >= 3 && num.length <= 5) {
+      maKHSet.add(num);
+    }
+  });
+
   return {
     extractedPayer: payerCandidate,
-    extractedMaKHs: Array.from(maKHSet)
+    extractedMaKHs: Array.from(maKHSet),
+    extractedPhones: Array.from(phoneSet)
   };
 };
 
@@ -1796,7 +1822,7 @@ export const parseVietcombankStatement = async (
           const cleanDocKey = docNo.replace(/\s+/g, '');
           const txKey = `${parsedDate.dateISO}|${cleanDocKey}|${credit}|${balanceAfter}`;
 
-          const { extractedPayer, extractedMaKHs } = extractBankTxMeta(detail, validMaKhsSet);
+          const { extractedPayer, extractedMaKHs, extractedPhones } = extractBankTxMeta(detail, validMaKhsSet);
 
           if (!minDateISO || parsedDate.dateISO < minDateISO) minDateISO = parsedDate.dateISO;
           if (!maxDateISO || parsedDate.dateISO > maxDateISO) maxDateISO = parsedDate.dateISO;
@@ -1811,7 +1837,8 @@ export const parseVietcombankStatement = async (
             balanceAfter,
             detail,
             extractedPayer,
-            extractedMaKHs
+            extractedMaKHs,
+            extractedPhones
           });
         }
 
@@ -1835,33 +1862,77 @@ export const parseVietcombankStatement = async (
   });
 };
 
-const scoreTextSimilarity = (txDetailNorm: string, txPayerNorm: string, targetText: string): number => {
-  const normTarget = normalizeBankPayerText(targetText);
-  if (!normTarget || normTarget.length < 3) return 0;
+const scoreSingleNameSegment = (txDetailNorm: string, txPayerNorm: string, segmentNorm: string): number => {
+  if (!segmentNorm || segmentNorm.length < 4 || /^\d+$/.test(segmentNorm)) return 0;
 
-  if (txPayerNorm && (txPayerNorm === normTarget || txPayerNorm.includes(normTarget) || normTarget.includes(txPayerNorm))) {
+  const partTokens = segmentNorm.split(' ').filter(w => w.length >= 2);
+  if (partTokens.length === 0) return 0;
+
+  if (txPayerNorm && txPayerNorm === segmentNorm) {
+    return 55;
+  }
+  if (txPayerNorm && partTokens.length >= 2 && (txPayerNorm.includes(segmentNorm) || (txPayerNorm.split(' ').length >= 2 && segmentNorm.includes(txPayerNorm)))) {
+    return 50;
+  }
+  if (partTokens.length >= 2 && txDetailNorm.includes(segmentNorm)) {
     return 45;
   }
-  if (txDetailNorm.includes(normTarget)) {
-    return 40;
-  }
 
-  // Đếm từ đặc trưng trùng nhau (bỏ họ phổ biến)
-  const targetTokens = normTarget.split(' ').filter(w => w.length >= 2);
-  const meaningfulTarget = targetTokens.filter(w => !BANK_NOISE_STOPWORDS.has(w));
-  const tokensToCheck = meaningfulTarget.length > 0 ? meaningfulTarget : targetTokens;
-  if (tokensToCheck.length === 0) return 0;
+  const distinctTokens = partTokens.filter(w => !COMMON_VN_SURNAMES_AND_MIDDLE.has(w));
+  if (distinctTokens.length === 0) return 0;
 
-  const haystack = `${txPayerNorm} ${txDetailNorm}`;
-  let hits = 0;
-  tokensToCheck.forEach(tok => {
-    if (new RegExp(`\\b${tok}\\b`).test(haystack)) hits++;
+  const payerHaystack = txPayerNorm || txDetailNorm;
+  const fullHaystack = `${txPayerNorm} ${txDetailNorm}`.trim();
+
+  let payerHits = 0;
+  partTokens.forEach(tok => {
+    if (new RegExp(`\\b${tok}\\b`).test(payerHaystack)) payerHits++;
   });
 
-  if (hits === 0) return 0;
-  if (hits >= 2 && hits === tokensToCheck.length) return 35;
-  if (hits >= 2) return 24;
-  return meaningfulTarget.includes(tokensToCheck[0]) ? 12 : 4;
+  if (partTokens.length >= 2 && payerHits === partTokens.length) {
+    return 45;
+  }
+
+  let distinctHitsInPayer = 0;
+  distinctTokens.forEach(tok => {
+    if (new RegExp(`\\b${tok}\\b`).test(payerHaystack)) distinctHitsInPayer++;
+  });
+  if (distinctTokens.length >= 2 && distinctHitsInPayer >= 2) {
+    return 36;
+  }
+
+  let distinctHitsFull = 0;
+  distinctTokens.forEach(tok => {
+    if (new RegExp(`\\b${tok}\\b`).test(fullHaystack)) distinctHitsFull++;
+  });
+  if (distinctTokens.length >= 2 && distinctHitsFull >= 2) {
+    return 35;
+  }
+
+  return 0;
+};
+
+const scoreTextSimilarity = (txDetailNorm: string, txPayerNorm: string, targetText: string): number => {
+  const raw = String(targetText || '').trim();
+  if (!raw) return 0;
+
+  // Tách cả tên chính lẫn biệt danh trong ngoặc hoặc sau dấu gạch (VD: "TRẦN ĐỨC LÀNH (LINH HỒ)")
+  const segments = raw
+    .split(/[()\/\-]+/)
+    .map(s => normalizeBankPayerText(s))
+    .filter(s => s.length >= 4 && !/^\d+$/.test(s));
+
+  const wholeNorm = normalizeBankPayerText(raw);
+  if (wholeNorm && !segments.includes(wholeNorm)) {
+    segments.unshift(wholeNorm);
+  }
+
+  let best = 0;
+  for (const seg of segments) {
+    const sc = scoreSingleNameSegment(txDetailNorm, txPayerNorm, seg);
+    if (sc > best) best = sc;
+  }
+  return best;
 };
 
 export const reconcileBankTransactions = (
@@ -1899,6 +1970,25 @@ export const reconcileBankTransactions = (
   const paidCustomers = customers.filter(c => c.paid > 0 && c.balance <= 0);
   const unpaidCustomers = customers.filter(c => c.balance > 0);
 
+  // Chỉ mục SĐT chuẩn 9 số cuối cho từng khách hàng
+  const custPhoneMap = new Map<string, string[]>();
+  customers.forEach(c => {
+    const phones = new Set<string>([
+      ...getPhoneLast9List(c.phoneTenant),
+      ...getPhoneLast9List(c.phoneLandlord),
+      ...getPhoneLast9List(c.phone)
+    ]);
+    if (phones.size > 0) custPhoneMap.set(c.id, Array.from(phones));
+  });
+
+  const unpaidByBalance = new Map<number, Customer[]>();
+  unpaidCustomers.forEach(c => {
+    const bal = Math.round(c.balance);
+    const list = unpaidByBalance.get(bal) || [];
+    list.push(c);
+    unpaidByBalance.set(bal, list);
+  });
+
   // Tính tổng nợ của các nhóm thu hộ
   const customerMap = new Map<string, Customer>();
   customers.forEach(c => customerMap.set(`${c.listType}:${c.maKH}`, c));
@@ -1925,7 +2015,6 @@ export const reconcileBankTransactions = (
     })
     .filter(gs => gs.totalAmount > 0 || gs.totalBalance > 0);
 
-  const usedPaidCustIds = new Set<string>();
   const items: BankReconcileItem[] = [];
   let previouslyReconciledCount = 0;
 
@@ -1945,28 +2034,37 @@ export const reconcileBankTransactions = (
     }
   });
 
-  // BƯỚC 1: Ghép 1-1 với hộ ĐÃ THU trên App (hiện trường check Zalo trước đó)
-  const remainingAfterPaidMatch: BankStatementTx[] = [];
+  // BƯỚC 1A: Chấm điểm TỐI ƯU TOÀN CỤC giữa sao kê và hộ ĐÃ THU trên App (CHỈ ghép khi có XÁC THỰC DANH TÍNH: Mã KH / Dấu chân / SĐT / Trùng họ tên)
+  interface PaidPair {
+    txIdx: number;
+    cust: Customer;
+    score: number;
+    reasons: string[];
+  }
+  const identityPaidPairs: PaidPair[] = [];
 
-  activeTxs.forEach(tx => {
+  activeTxs.forEach((tx, txIdx) => {
     const txDetailNorm = normalizeBankPayerText(tx.detail);
     const txPayerNorm = normalizeBankPayerText(tx.extractedPayer);
+    const txPhones = tx.extractedPhones || [];
     const txDateMs = new Date(`${tx.dateISO}T12:00:00`).getTime();
 
-    let bestPaid: { cust: Customer; score: number; reasons: string[] } | null = null;
-
     for (const c of paidCustomers) {
-      if (usedPaidCustIds.has(c.id)) continue;
+      const expectedTotal = Math.round(c.amount + c.oldDebt);
+      const amountMatched = Math.round(c.paid) === tx.credit || expectedTotal === tx.credit;
+      const hasMaKH = tx.extractedMaKHs.includes(String(c.maKH).trim());
+      if (!amountMatched && !(hasMaKH && tx.credit > 0 && Math.abs(Math.round(c.paid) - tx.credit) <= 2000)) {
+        continue;
+      }
 
       const reasons: string[] = [];
       let score = 0;
-      const expectedTotal = Math.round(c.amount + c.oldDebt);
-      const amountMatched = Math.round(c.paid) === tx.credit || expectedTotal === tx.credit;
+      let hasIdentity = false;
 
-      const hasMaKH = tx.extractedMaKHs.includes(String(c.maKH).trim());
       if (hasMaKH) {
-        score += 90;
+        score += 100;
         reasons.push(`Mã KH ${c.maKH}`);
+        hasIdentity = true;
       }
 
       const matchedFootprint = (c.payerFootprints || []).find(fp => {
@@ -1974,78 +2072,127 @@ export const reconcileBankTransactions = (
         return normFp.length >= 3 && (txDetailNorm.includes(normFp) || (txPayerNorm && txPayerNorm.includes(normFp)));
       });
       if (matchedFootprint) {
-        score += 85;
+        score += 95;
         reasons.push(`Dấu chân: ${matchedFootprint}`);
+        hasIdentity = true;
+      }
+
+      const cPhones = custPhoneMap.get(c.id) || [];
+      const matchedPhone = txPhones.find(tp => cPhones.includes(tp));
+      if (matchedPhone) {
+        score += 90;
+        reasons.push(`Khớp SĐT`);
+        hasIdentity = true;
       }
 
       const nameSim = scoreTextSimilarity(txDetailNorm, txPayerNorm, c.name);
-      if (nameSim >= 30) {
-        score += nameSim;
+      if (nameSim >= 35) {
+        score += nameSim + 20;
         reasons.push('Trùng tên KH');
+        hasIdentity = true;
       }
+
+      if (!hasIdentity) continue;
 
       if (amountMatched) {
         score += 60;
         reasons.push('Khớp số tiền đã thu');
       }
 
-      // Kiểm tra ngày thu trên App có gần ngày sao kê không (±3 ngày)
-      let daysDiff = 999;
       if (c.updatedAt && c.updatedAt > 0 && !isNaN(txDateMs)) {
-        daysDiff = Math.abs(c.updatedAt - txDateMs) / (1000 * 60 * 60 * 24);
+        const daysDiff = Math.abs(c.updatedAt - txDateMs) / (1000 * 60 * 60 * 24);
         if (daysDiff <= 3 && amountMatched) {
-          score += 30;
+          score += daysDiff < 1.2 ? 30 : 20;
           reasons.push(daysDiff < 1.2 ? 'Thu cùng ngày trên App' : `Thu cách ${Math.round(daysDiff)} ngày`);
         }
       }
 
-      // Điều kiện để coi là ĐÃ THU trên App:
-      // - Có (Mã KH / Dấu chân / Tên >= 30) + Khớp số tiền (>= 90)
-      // - HOẶC Khớp đúng số tiền + Thu trong vòng ±2 ngày trên App (>= 90)
-      const isStrongPaidMatch =
-        (amountMatched && (hasMaKH || !!matchedFootprint || nameSim >= 30 || daysDiff <= 2)) ||
-        (hasMaKH && tx.credit > 0 && Math.abs(Math.round(c.paid) - tx.credit) <= 2000);
-
-      if (isStrongPaidMatch) {
-        if (!bestPaid || score > bestPaid.score) {
-          bestPaid = { cust: c, score, reasons };
-        }
-      }
-    }
-
-    if (bestPaid) {
-      usedPaidCustIds.add(bestPaid.cust.id);
-      items.push({
-        tx,
-        category: 'matched_paid',
-        candidates: [],
-        matchedPaidCandidate: {
-          type: 'customer',
-          id: bestPaid.cust.id,
-          maKH: bestPaid.cust.maKH,
-          listType: bestPaid.cust.listType,
-          name: bestPaid.cust.name,
-          address: bestPaid.cust.address,
-          balance: bestPaid.cust.balance,
-          paid: bestPaid.cust.paid,
-          amount: bestPaid.cust.amount,
-          score: bestPaid.score,
-          reasons: bestPaid.reasons,
-          footprints: bestPaid.cust.payerFootprints
-        }
-      });
-    } else {
-      remainingAfterPaidMatch.push(tx);
+      identityPaidPairs.push({ txIdx, cust: c, score, reasons });
     }
   });
 
-  // BƯỚC 2: Với các giao dịch còn lại -> Chấm điểm Hộ & Nhóm CHƯA THU
-  remainingAfterPaidMatch.forEach(tx => {
+  // Sắp xếp cặp có điểm cao nhất trước để tránh giao dịch mờ cướp suất của giao dịch đúng tên
+  identityPaidPairs.sort((a, b) => b.score - a.score);
+
+  const usedPaidCustIds = new Set<string>();
+  const matchedPaidByTxIdx = new Map<number, { cust: Customer; score: number; reasons: string[] }>();
+
+  for (const pair of identityPaidPairs) {
+    if (matchedPaidByTxIdx.has(pair.txIdx) || usedPaidCustIds.has(pair.cust.id)) continue;
+    matchedPaidByTxIdx.set(pair.txIdx, { cust: pair.cust, score: pair.score, reasons: pair.reasons });
+    usedPaidCustIds.add(pair.cust.id);
+  }
+
+  // BƯỚC 1B & BƯỚC 2: Xử lý từng giao dịch
+  activeTxs.forEach((tx, txIdx) => {
+    const matchedVerified = matchedPaidByTxIdx.get(txIdx);
+    if (matchedVerified) {
+      items.push({
+        tx,
+        category: 'matched_paid',
+        paidMatchConfidence: 'identity',
+        candidates: [],
+        matchedPaidCandidate: {
+          type: 'customer',
+          id: matchedVerified.cust.id,
+          maKH: matchedVerified.cust.maKH,
+          listType: matchedVerified.cust.listType,
+          name: matchedVerified.cust.name,
+          address: matchedVerified.cust.address,
+          balance: matchedVerified.cust.balance,
+          paid: matchedVerified.cust.paid,
+          amount: matchedVerified.cust.amount,
+          score: matchedVerified.score,
+          reasons: matchedVerified.reasons,
+          footprints: matchedVerified.cust.payerFootprints
+        }
+      });
+      return;
+    }
+
     const txDetailNorm = normalizeBankPayerText(tx.detail);
     const txPayerNorm = normalizeBankPayerText(tx.extractedPayer);
+    const txPhones = tx.extractedPhones || [];
+    const txDateMs = new Date(`${tx.dateISO}T12:00:00`).getTime();
+
+    // Tìm các hộ ĐÃ THU chưa ghép tên mà có cùng số tiền trong ±3 ngày (làm gợi ý tham khảo, KHÔNG gán bừa khi còn hộ chưa thu trùng tiền)
+    const sameAmountPaidHints: BankReconcileCandidate[] = [];
+    for (const c of paidCustomers) {
+      if (usedPaidCustIds.has(c.id)) continue;
+      const expectedTotal = Math.round(c.amount + c.oldDebt);
+      const amountMatched = Math.round(c.paid) === tx.credit || expectedTotal === tx.credit;
+      if (!amountMatched) continue;
+
+      let daysDiff = 999;
+      if (c.updatedAt && c.updatedAt > 0 && !isNaN(txDateMs)) {
+        daysDiff = Math.abs(c.updatedAt - txDateMs) / (1000 * 60 * 60 * 24);
+      }
+      if (daysDiff <= 3) {
+        sameAmountPaidHints.push({
+          type: 'customer',
+          id: c.id,
+          maKH: c.maKH,
+          listType: c.listType,
+          name: c.name,
+          address: c.address,
+          balance: c.balance,
+          paid: c.paid,
+          amount: c.amount,
+          score: daysDiff < 1.2 ? 90 : 75,
+          reasons: [
+            'Khớp số tiền đã thu',
+            daysDiff < 1.2 ? 'Thu cùng ngày trên App' : `Thu cách ${Math.round(daysDiff)} ngày`,
+            'Chưa trùng tên'
+          ],
+          footprints: c.payerFootprints
+        });
+      }
+    }
+    sameAmountPaidHints.sort((a, b) => b.score - a.score);
+
+    // Chấm điểm Hộ & Nhóm CHƯA THU
     const candidates: BankReconcileCandidate[] = [];
 
-    // 2A. Quét hộ chưa thu
     for (const c of unpaidCustomers) {
       let score = 0;
       const reasons: string[] = [];
@@ -2063,8 +2210,16 @@ export const reconcileBankTransactions = (
         return normFp.length >= 3 && (txDetailNorm.includes(normFp) || (txPayerNorm && txPayerNorm.includes(normFp)));
       });
       if (matchedFootprint) {
-        score += 90;
+        score += 95;
         reasons.push(`Dấu chân: ${matchedFootprint}`);
+        hasDirectIdentity = true;
+      }
+
+      const cPhones = custPhoneMap.get(c.id) || [];
+      const matchedPhone = txPhones.find(tp => cPhones.includes(tp));
+      if (matchedPhone) {
+        score += 90;
+        reasons.push('Khớp SĐT');
         hasDirectIdentity = true;
       }
 
@@ -2075,27 +2230,27 @@ export const reconcileBankTransactions = (
       }
 
       const nameSim = scoreTextSimilarity(txDetailNorm, txPayerNorm, c.name);
-      if (nameSim >= 12) {
+      if (nameSim >= 35) {
         score += nameSim;
-        reasons.push(nameSim >= 30 ? 'Trùng họ tên' : 'Gần giống tên');
-        if (nameSim >= 35 && balMatched) hasDirectIdentity = true;
+        reasons.push('Trùng họ tên');
+        hasDirectIdentity = true;
       }
 
       if (c.address) {
-        const addrTokens = normalizeBankPayerText(c.address).split(' ').filter(t => t.length >= 3);
+        const addrTokens = normalizeBankPayerText(c.address).split(' ').filter(t => t.length >= 4);
         const addrHit = addrTokens.find(t => new RegExp(`\\b${t}\\b`).test(txDetailNorm));
-        if (addrHit) {
-          score += 25;
+        if (addrHit && balMatched) {
+          score += 20;
           reasons.push(`Khớp ĐC (${addrHit})`);
         }
       }
 
       if (c.note) {
         const noteSim = scoreTextSimilarity(txDetailNorm, txPayerNorm, c.note);
-        if (noteSim >= 24) {
+        if (noteSim >= 35) {
           score += noteSim;
           reasons.push('Khớp ghi chú');
-          if (balMatched) hasDirectIdentity = true;
+          hasDirectIdentity = true;
         }
       }
 
@@ -2117,19 +2272,19 @@ export const reconcileBankTransactions = (
       }
     }
 
-    // 2B. Quét Nhóm thu hộ chưa thu đủ
+    // Quét Nhóm thu hộ chưa thu đủ
     for (const gs of groupSnapshots) {
       if (gs.totalBalance <= 0) continue;
       const gBalMatched = gs.totalBalance === tx.credit;
       const gNameSim = scoreTextSimilarity(txDetailNorm, txPayerNorm, gs.group.name);
-      if (gBalMatched || gNameSim >= 30) {
+      if (gBalMatched || gNameSim >= 35) {
         let score = 0;
         const reasons: string[] = [];
         if (gBalMatched) {
           score += 65;
           reasons.push(`Khớp tổng nhóm (${(gs.group.members || []).length} hộ)`);
         }
-        if (gNameSim >= 24) {
+        if (gNameSim >= 35) {
           score += gNameSim;
           reasons.push('Trùng tên nhóm');
         }
@@ -2150,10 +2305,24 @@ export const reconcileBankTransactions = (
     candidates.sort((a, b) => b.score - a.score);
     const top = candidates[0];
 
+    // Nếu KHÔNG có hộ/nhóm CHƯA THU nào khớp (hoặc chưa trùng tên/mã), VÀ có hộ ĐÃ THU trùng số tiền trong ±3 ngày -> xếp vào `Đã có App (Chỉ khớp tiền)` để cảnh báo rõ ràng
+    const hasExactUnpaidAmountMatch = (unpaidByBalance.get(tx.credit) || []).length > 0 || candidates.some(cd => Math.round(cd.balance) === tx.credit);
+    if (!top && !hasExactUnpaidAmountMatch && sameAmountPaidHints.length > 0) {
+      items.push({
+        tx,
+        category: 'matched_paid',
+        paidMatchConfidence: 'amount_only',
+        candidates: [],
+        matchedPaidCandidate: sameAmountPaidHints[0],
+        sameAmountPaidHints: sameAmountPaidHints.slice(0, 6)
+      });
+      return;
+    }
+
     let category: BankReconcileItem['category'] = 'unmatched';
     if (top) {
       const hasStrongIdentity = top.reasons.some(
-        r => r.startsWith('Có Mã KH') || r.startsWith('Dấu chân:') || r === 'Trùng họ tên'
+        r => r.startsWith('Có Mã KH') || r.startsWith('Dấu chân:') || r === 'Trùng họ tên' || r === 'Khớp SĐT'
       );
       if (hasStrongIdentity || top.score >= 110) {
         category = 'high_confidence';
@@ -2165,7 +2334,8 @@ export const reconcileBankTransactions = (
     items.push({
       tx,
       category,
-      candidates: candidates.slice(0, 12)
+      candidates: candidates.slice(0, 12),
+      sameAmountPaidHints: sameAmountPaidHints.slice(0, 5)
     });
   });
 

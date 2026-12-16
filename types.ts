@@ -124,6 +124,7 @@ export interface BankStatementTx {
   detail: string;
   extractedPayer: string;
   extractedMaKHs: string[];
+  extractedPhones?: string[];
 }
 
 export interface BankStatementParseResult {
@@ -157,6 +158,8 @@ export interface BankReconcileItem {
   category: BankReconcileCategory;
   candidates: BankReconcileCandidate[];
   matchedPaidCandidate?: BankReconcileCandidate;
+  paidMatchConfidence?: 'identity' | 'amount_only';
+  sameAmountPaidHints?: BankReconcileCandidate[];
 }
 
 export type ViewState = 'list' | 'edit' | 'detail' | 'quick_record' | 'config' | 'stats' | 'edit_customer' | 'add_customer' | 'edit_message_template' | 'group_list' | 'group_detail' | 'verify' | 'loss_management' | 'loss_daily_record' | 'loss_daily_history' | 'agent_view' | 'water_cutoff_notice' | 'bank_reconcile';
