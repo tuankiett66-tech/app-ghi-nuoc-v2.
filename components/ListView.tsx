@@ -245,11 +245,11 @@ export const ListView: React.FC<ListViewProps> = ({ customers, selectedId, onSel
               <div className="flex items-start gap-2.5">
                 <div className="flex flex-col items-center gap-1 shrink-0">
                   <div className="text-[9px] font-extrabold text-slate-500 uppercase leading-none tracking-wider">Mã KH</div>
-                  <div className={`px-2.5 py-1.5 rounded-xl min-w-[52px] text-center text-slate-950 text-[19px] font-bold tabular-nums tracking-wide shadow-xs leading-none border-2 ${
-                    c.isProcessed ? 'bg-emerald-50 border-emerald-600' : 
-                    c.isZaloFriend ? 'bg-blue-50 border-blue-600' : 
-                    c.isZalo ? 'bg-indigo-50 border-indigo-600' : 
-                    'bg-white border-slate-800'
+                  <div className={`px-2.5 py-1.5 rounded-xl min-w-[52px] text-center text-[19px] font-bold tabular-nums tracking-wide leading-none ${
+                    c.isProcessed ? 'bg-emerald-100/70 text-emerald-950' : 
+                    c.isZaloFriend ? 'bg-blue-100/70 text-blue-950' : 
+                    c.isZalo ? 'bg-indigo-100/70 text-indigo-950' : 
+                    'bg-slate-100 text-slate-900'
                   }`}>{c.maKH}</div>
                   <div className={`p-1 rounded-full border-2 -mt-1 ${
                     c.isProcessed ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm' : 
