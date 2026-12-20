@@ -148,6 +148,7 @@ export interface BankReconcileCandidate {
   amount: number;
   score: number;
   reasons: string[];
+  matchKinds?: ('maKH' | 'footprint' | 'phone' | 'name')[];
   footprints?: string[];
 }
 
