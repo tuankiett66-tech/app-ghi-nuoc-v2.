@@ -1639,6 +1639,14 @@ export const extractBankTxMeta = (detail: string, validMaKhsSet?: Set<string>) =
     payerCandidate = cleanExtractedPayer(ctMatch[1]);
   }
 
+  // Mẫu 1B (VCB SmartPay / Napas): "Vietcombank:1066386342:TRAN NGOC KHANH HOAN chuyen tien#SP#..."
+  if (!payerCandidate) {
+    const vcbColonMatch = upperWithAccentsStripped.match(/VIETCOMBANK\s*:\s*\d+\s*:\s*([A-Z\s]{3,}?)(?:\s+CHUYEN\s+TIEN|\s*#|$)/);
+    if (vcbColonMatch && vcbColonMatch[1]) {
+      payerCandidate = cleanExtractedPayer(vcbColonMatch[1]);
+    }
+  }
+
   // Mẫu 2 (Zalo / NAPAS IBT / SGTT): "...Zalo.20261025.100910.0909244170.NGUYEN NGOC TU.970431"
   if (!payerCandidate) {
     const zaloNameMatch = upperWithAccentsStripped.match(/\.\d{8}\.\d{6}\.\d{6,}\.([A-Z][A-Z\s]{2,}?)(?:\.\d{4,}|$)/);
@@ -1909,7 +1917,12 @@ export const parseVietcombankStatement = async (
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-const scoreSingleNameSegment = (txDetailNorm: string, txPayerNorm: string, segmentNorm: string): number => {
+const scoreSingleNameSegment = (
+  txDetailNorm: string,
+  txPayerNorm: string,
+  segmentNorm: string,
+  isPrimaryFullName: boolean
+): number => {
   if (!segmentNorm || segmentNorm.length < 4 || /^\d+$/.test(segmentNorm)) return 0;
 
   const partTokens = segmentNorm.split(' ').filter(w => w.length >= 2 && !/^\d+$/.test(w));
@@ -1922,46 +1935,30 @@ const scoreSingleNameSegment = (txDetailNorm: string, txPayerNorm: string, segme
   }
 
   const normalizedPartStr = partTokens.join(' ');
-
-  if (txPayerNorm && txPayerNorm === normalizedPartStr) {
-    return 60;
-  }
-  if (
-    txPayerNorm &&
-    (txPayerNorm.includes(normalizedPartStr) || (txPayerNorm.split(' ').length >= 2 && normalizedPartStr.includes(txPayerNorm)))
-  ) {
-    return 55;
-  }
-  if (txDetailNorm.includes(normalizedPartStr)) {
-    return 50;
-  }
-
   const distinctTokens = partTokens.filter(w => !COMMON_VN_SURNAMES_AND_MIDDLE.has(w));
   if (distinctTokens.length === 0) return 0;
 
-  const payerHaystack = txPayerNorm || txDetailNorm;
-  let payerHits = 0;
-  partTokens.forEach(tok => {
-    if (new RegExp(`\\b${escapeRegExp(tok)}\\b`).test(payerHaystack)) payerHits++;
-  });
-  if (payerHits === partTokens.length) {
-    return 46;
+  // Khớp chính xác hoàn toàn tên người chuyển khoản (không cắt chữ, không ghép lộn người khác tên đệm)
+  if (txPayerNorm && txPayerNorm === normalizedPartStr) {
+    return 65;
   }
 
-  let detailHits = 0;
-  partTokens.forEach(tok => {
-    if (new RegExp(`\\b${escapeRegExp(tok)}\\b`).test(txDetailNorm)) detailHits++;
-  });
-  if (detailHits === partTokens.length && distinctTokens.length >= 1) {
-    return 42;
+  // Khớp nguyên cụm tên liền mạch có ranh giới từ đầy đủ (VD: "NHO" KHÔNG khớp "NHON", "TRAN THI YEN" KHÔNG khớp "TRAN THI KIM YEN")
+  const exactPhraseRegex = new RegExp(`(?:^|\\s)${escapeRegExp(normalizedPartStr)}(?:$|\\s)`);
+
+  // Với tên đầy đủ (3+ từ hoặc >= 2 từ khác họ phổ biến), kiểm tra xuất hiện nguyên cụm có ranh giới từ trong Người CK hoặc Nội dung CK
+  const isDistinctEnough = partTokens.length >= 3 || distinctTokens.length >= 2;
+  if (txPayerNorm && exactPhraseRegex.test(txPayerNorm)) {
+    if (isPrimaryFullName && (isDistinctEnough || txPayerNorm.split(' ').length === partTokens.length)) {
+      return 58;
+    }
+    if (!isPrimaryFullName && distinctTokens.length >= 2) {
+      return 52;
+    }
   }
 
-  let distinctHitsInPayer = 0;
-  distinctTokens.forEach(tok => {
-    if (new RegExp(`\\b${escapeRegExp(tok)}\\b`).test(payerHaystack)) distinctHitsInPayer++;
-  });
-  if (distinctTokens.length >= 2 && distinctHitsInPayer >= 2) {
-    return 38;
+  if (isPrimaryFullName && isDistinctEnough && exactPhraseRegex.test(txDetailNorm)) {
+    return 52;
   }
 
   return 0;
@@ -1972,21 +1969,22 @@ const scoreTextSimilarity = (txDetailNorm: string, txPayerNorm: string, targetTe
   if (!raw) return 0;
 
   // Tách cả tên chính lẫn biệt danh trong ngoặc hoặc sau dấu gạch/gạch dưới (VD: "NGUYỄN QUÍ MẠNH_XUÂN", "TRẦN DƯƠNG 4")
-  const rawSegments = raw
+  const wholeNorm = normalizeBankPayerText(raw).replace(/\s+\d{1,2}$/, '').trim();
+  const splitSegments = raw
     .split(/[_()\/\-]+/)
     .map(s => normalizeBankPayerText(s).replace(/\s+\d{1,2}$/, '').trim())
     .filter(s => s.length >= 4 && !/^\d+$/.test(s));
 
-  const wholeNorm = normalizeBankPayerText(raw).replace(/\s+\d{1,2}$/, '').trim();
-  if (wholeNorm && !rawSegments.includes(wholeNorm)) {
-    rawSegments.unshift(wholeNorm);
-  }
-
   let best = 0;
-  for (const seg of rawSegments) {
-    const sc = scoreSingleNameSegment(txDetailNorm, txPayerNorm, seg);
-    if (sc > best) best = sc;
+  if (wholeNorm) {
+    best = scoreSingleNameSegment(txDetailNorm, txPayerNorm, wholeNorm, true);
   }
+  splitSegments.forEach((seg, idx) => {
+    if (seg === wholeNorm) return;
+    // Đoạn đầu trước dấu ngoặc / gạch dưới (VD: "TRẦN THỊ YẾN" trước "_CÔ CAM") cũng là tên chính
+    const sc = scoreSingleNameSegment(txDetailNorm, txPayerNorm, seg, idx === 0);
+    if (sc > best) best = sc;
+  });
   return best;
 };
 

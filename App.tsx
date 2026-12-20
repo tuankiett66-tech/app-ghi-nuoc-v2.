@@ -693,7 +693,7 @@ Nội dung: TT NUOC ${c.maKH}_${cleanName} (BAM GIU DE SAO CHEP)`;
 
             setConfig(prev => {
               const keys = prev.reconciledBankKeys || [];
-              const nextKeys = keys.includes(txKey) ? keys : [...keys, txKey].slice(-500);
+              const nextKeys = keys.includes(txKey) ? keys : [...keys, txKey].slice(-2000);
               const nextLastDate = (!prev.lastReconcileDate || txDateISO > prev.lastReconcileDate) ? txDateISO : prev.lastReconcileDate;
               return { ...prev, reconciledBankKeys: nextKeys, lastReconcileDate: nextLastDate };
             });
@@ -705,7 +705,7 @@ Nội dung: TT NUOC ${c.maKH}_${cleanName} (BAM GIU DE SAO CHEP)`;
             updateGroup(groupId, { isProcessed: true });
             setConfig(prev => {
               const keys = prev.reconciledBankKeys || [];
-              const nextKeys = keys.includes(txKey) ? keys : [...keys, txKey].slice(-500);
+              const nextKeys = keys.includes(txKey) ? keys : [...keys, txKey].slice(-2000);
               const nextLastDate = (!prev.lastReconcileDate || txDateISO > prev.lastReconcileDate) ? txDateISO : prev.lastReconcileDate;
               return { ...prev, reconciledBankKeys: nextKeys, lastReconcileDate: nextLastDate };
             });
@@ -713,17 +713,17 @@ Nội dung: TT NUOC ${c.maKH}_${cleanName} (BAM GIU DE SAO CHEP)`;
           onSkipTransaction={(txKey, txDateISO) => {
             setConfig(prev => {
               const keys = prev.reconciledBankKeys || [];
-              const nextKeys = keys.includes(txKey) ? keys : [...keys, txKey].slice(-500);
+              const nextKeys = keys.includes(txKey) ? keys : [...keys, txKey].slice(-2000);
               const nextLastDate = (!prev.lastReconcileDate || txDateISO > prev.lastReconcileDate) ? txDateISO : prev.lastReconcileDate;
               return { ...prev, reconciledBankKeys: nextKeys, lastReconcileDate: nextLastDate };
             });
-            showToast("Đã ẩn giao dịch này (lần sau không hiện trùng)!");
+            showToast("Đã bỏ qua & ẩn giao dịch này!");
           }}
           onConfirmBatchChecked={(txKeys, latestDateISO) => {
             setConfig(prev => {
               const set = new Set(prev.reconciledBankKeys || []);
               txKeys.forEach(k => set.add(k));
-              const nextKeys = Array.from(set).slice(-500);
+              const nextKeys = Array.from(set).slice(-2000);
               const nextLastDate = (!prev.lastReconcileDate || latestDateISO > prev.lastReconcileDate) ? latestDateISO : prev.lastReconcileDate;
               return { ...prev, reconciledBankKeys: nextKeys, lastReconcileDate: nextLastDate };
             });

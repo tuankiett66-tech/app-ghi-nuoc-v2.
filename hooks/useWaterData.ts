@@ -160,12 +160,16 @@ export const useWaterData = () => {
   });
 
   useEffect(() => {
-    localStorage.setItem('water_data_final_v21', safeJsonStringify(customers));
-    localStorage.setItem('water_groups_v21', safeJsonStringify(groups));
-    localStorage.setItem('water_config_v21', safeJsonStringify(config));
-    localStorage.setItem('water_active_tab', activeTab);
-    localStorage.setItem('water_loss_records_v21', safeJsonStringify(lossRecords));
-    localStorage.setItem('water_daily_supply_v21', safeJsonStringify(dailySupplyReadings));
+    try {
+      localStorage.setItem('water_data_final_v21', safeJsonStringify(customers));
+      localStorage.setItem('water_groups_v21', safeJsonStringify(groups));
+      localStorage.setItem('water_config_v21', safeJsonStringify(config));
+      localStorage.setItem('water_active_tab', activeTab);
+      localStorage.setItem('water_loss_records_v21', safeJsonStringify(lossRecords));
+      localStorage.setItem('water_daily_supply_v21', safeJsonStringify(dailySupplyReadings));
+    } catch (err) {
+      console.error("Failed saving to localStorage:", err);
+    }
   }, [customers, groups, config, activeTab, lossRecords, dailySupplyReadings]);
 
   useEffect(() => {
