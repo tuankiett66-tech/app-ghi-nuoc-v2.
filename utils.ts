@@ -1584,23 +1584,70 @@ const cleanExtractedPayer = (raw: string): string => {
       .replace(/đ/g, "d")
       .replace(/Đ/g, "D")
       .toUpperCase()
+      .replace(/#\s*SP\s*#.*$/g, " ")
+      .replace(/\bATNR\w*\b/g, " ")
+      .replace(/\b\d{10,}\b/g, " ")
   ));
   s = s
     .replace(/\bFT\d+\b/g, " ")
     .replace(/\bMBVCB\b/g, " ")
+    .replace(/\bVIETCOMBANK\b/g, " ")
+    .replace(/\bVCB\b/g, " ")
     .replace(/\bPARTNER DIRECT DEBITS VCB MSE\b/g, " ")
     .replace(/\bCHUYEN KHOAN NHANH QUA ZALO\b/g, " ")
     .replace(/\bCHUYEN KHOAN NHAN\b/g, " ")
     .replace(/\bCHUYEN KHOAN\b/g, " ")
     .replace(/\bCHUYEN TIEN\b/g, " ")
+    .replace(/\bTHANH TOAN\b/g, " ")
+    .replace(/\bTIEN NUOC\b/g, " ")
+    .replace(/\bTT NUOC\b/g, " ")
+    .replace(/\bTTNUOC\b/g, " ")
+    .replace(/\bMA KH\b/g, " ")
+    .replace(/\bMAKH\b/g, " ")
+    .replace(/\bNUOC\b/g, " ")
     .replace(/\bVND TGTT\b/g, " ")
     .replace(/\bIBFT\b/g, " ")
-    .replace(/\b\d{6,}\b/g, " ")
+    .replace(/\bSP\b/g, " ")
+    .replace(/\b(?:THANG|KY|NAM)\s*\d{1,2}(?:\s+\d{2,4})?\b/g, " ")
+    .replace(/\bT\d{1,2}(?:\s+\d{1,4})*\b/g, " ")
+    .replace(/\b\d+\b/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 
-  if (s.length < 3 || /^\d+$/.test(s)) return "";
-  return s.slice(0, 60).trim();
+  if (s.length < 3) return "";
+  return s.slice(0, 48).trim();
+};
+
+export const formatShortBankDetail = (detail: string): string => {
+  let s = String(detail || '').replace(/\s+/g, ' ').trim();
+  if (!s) return '';
+  s = s
+    .replace(/^MBVCB\.\d+\./i, '')
+    .replace(/^PARTNER\.DIRECT_DEBITS_VCB\.MSE\.[0-9.-]+/i, '')
+    .replace(/^Vietcombank\s*:\s*\d+\s*:\s*/i, '')
+    .replace(/#SP#.*$/i, '')
+    .replace(/\s*toi\s+1066386342.*$/i, '')
+    .replace(/\s*HKD\s+TRAN\s+NGOC\s+TONG.*$/i, '')
+    .replace(/\.FT\d+.*$/i, '')
+    .replace(/\s*CT\s+tu\s+\d+\s+/i, ' · Từ: ')
+    .replace(/\s*chuyen\s+khoan\s+nhanh\s+qua\s+Zalo\.?/i, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return s || String(detail || '').trim();
+};
+
+export const isSameAsCustomerName = (payerText: string, customerName: string): boolean => {
+  const normP = normalizeBankPayerText(payerText).trim();
+  const rawCust = String(customerName || '').trim();
+  if (!normP || !rawCust) return false;
+
+  const wholeCust = normalizeBankPayerText(rawCust).replace(/\s+\d{1,2}$/, '').trim();
+  if (normP === wholeCust) return true;
+
+  const firstSeg = normalizeBankPayerText(rawCust.split(/[_()\/\-]+/)[0] || '').replace(/\s+\d{1,2}$/, '').trim();
+  if (firstSeg && firstSeg.length >= 4 && normP === firstSeg) return true;
+
+  return false;
 };
 
 const getPhoneLast9List = (rawPhone: any): string[] => {
@@ -1639,9 +1686,9 @@ export const extractBankTxMeta = (detail: string, validMaKhsSet?: Set<string>) =
     payerCandidate = cleanExtractedPayer(ctMatch[1]);
   }
 
-  // Mẫu 1B (VCB SmartPay / Napas): "Vietcombank:1066386342:TRAN NGOC KHANH HOAN chuyen tien#SP#..."
+  // Mẫu 1B (VCB SmartPay / Napas): "Vietcombank:1066386342:tien nuoc 1586 nguyen thi ngoc hanh#SP#..."
   if (!payerCandidate) {
-    const vcbColonMatch = upperWithAccentsStripped.match(/VIETCOMBANK\s*:\s*\d+\s*:\s*([A-Z\s]{3,}?)(?:\s+CHUYEN\s+TIEN|\s*#|$)/);
+    const vcbColonMatch = upperWithAccentsStripped.match(/VIETCOMBANK\s*:\s*\d+\s*:\s*([^#]+)/);
     if (vcbColonMatch && vcbColonMatch[1]) {
       payerCandidate = cleanExtractedPayer(vcbColonMatch[1]);
     }
@@ -1664,17 +1711,17 @@ export const extractBankTxMeta = (detail: string, validMaKhsSet?: Set<string>) =
   }
 
   if (!payerCandidate) {
-    const ttMatch = upperClean.match(/(?:TT\s*NUOC|TTNUOC|NUOC)\s*\d{1,5}\s*[-_.\s]+([A-Z\s]{3,}?)(?:\.FT\d+|\s+FT\d+|\.\d{6,}|$)/);
+    const ttMatch = upperClean.match(/(?:TT\s*NUOC|TTNUOC|TIEN\s*NUOC|NUOC)\s*\d{1,5}\s*[-_.\s]+([A-Z\s]{3,}?)(?:\.FT\d+|\s+FT\d+|#SP#|\.\d{6,}|$)/);
     if (ttMatch && ttMatch[1]) {
       payerCandidate = cleanExtractedPayer(ttMatch[1]);
     }
   }
 
-  // Mẫu 4 (Fallback): Lấy nội dung đầu sau mã giao dịch VCB
+  // Mẫu 4 (Fallback): Lấy nội dung đầu sau mã giao dịch VCB (cắt bỏ #SP# và đuôi FT...)
   if (!payerCandidate) {
     const afterPrefix = upperClean
-      .replace(/^(?:MBVCB\.\d+\.|PARTNER\.DIRECT_DEBITS_VCB\.MSE\.[0-9.-]+|\d{4}[A-Z0-9]{6,}\.)/, "")
-      .split(/\bFT\d+|\.\d{8}\.|\bCT\s+TU\b/)[0];
+      .replace(/^(?:MBVCB\.\d+\.|PARTNER\.DIRECT_DEBITS_VCB\.MSE\.[0-9.-]+|VIETCOMBANK\s*:\s*\d+\s*:\s*|\d{4}[A-Z0-9]{6,}\.)/, "")
+      .split(/\bFT\d+|#SP#|\.\d{8}\.|\bCT\s+TU\b/)[0];
     payerCandidate = cleanExtractedPayer(afterPrefix);
   }
 

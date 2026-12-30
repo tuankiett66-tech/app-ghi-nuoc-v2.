@@ -11,10 +11,11 @@ import {
   Eye,
   X,
   CloudUpload,
-  AlertTriangle,
   Sparkles,
   Ban,
-  Pencil
+  Pencil,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 import {
   BankReconcileCandidate,
@@ -26,6 +27,8 @@ import {
 } from '../types';
 import {
   formatCurrency,
+  formatShortBankDetail,
+  isSameAsCustomerName,
   normalizeBankPayerText,
   parseVietcombankStatement,
   reconcileBankTransactions
@@ -92,6 +95,7 @@ export const BankReconcileView: React.FC<BankReconcileViewProps> = ({
   const [fileName, setFileName] = useState<string>('');
   const [isLoading, setIsLoading] = useState(false);
 
+  const [showDateControls, setShowDateControls] = useState<boolean>(false);
   const [dateFrom, setDateFrom] = useState<string>('');
   const [dateTo, setDateTo] = useState<string>('');
   const [hidePreviouslyReconciled, setHidePreviouslyReconciled] = useState<boolean>(true);
@@ -99,7 +103,6 @@ export const BankReconcileView: React.FC<BankReconcileViewProps> = ({
   const [kindFilter, setKindFilter] = useState<KindFilter>('all');
   const [searchTxText, setSearchTxText] = useState<string>('');
 
-  // State ẩn tức thì ngay tại client để Bỏ qua / Thu đủ / Sửa biến mất ngay 100%
   const [sessionHiddenKeys, setSessionHiddenKeys] = useState<Set<string>>(new Set());
   const [expandedDetailKeys, setExpandedDetailKeys] = useState<Set<string>>(new Set());
   const [footprintInputs, setFootprintInputs] = useState<Record<string, string>>({});
@@ -111,6 +114,10 @@ export const BankReconcileView: React.FC<BankReconcileViewProps> = ({
         .map(c => String(c.maKH || '').replace(/\u200B/g, '').trim())
         .filter(Boolean)
     );
+  }, [customers]);
+
+  const totalSavedFootprints = useMemo(() => {
+    return customers.reduce((sum, c) => sum + (Array.isArray(c.payerFootprints) ? c.payerFootprints.length : 0), 0);
   }, [customers]);
 
   const markSessionHidden = (keys: string[]) => {
@@ -136,6 +143,7 @@ export const BankReconcileView: React.FC<BankReconcileViewProps> = ({
       setParseResult(parsed);
       setFileName(file.name);
       setEditDraftByTx({});
+      setShowDateControls(false);
 
       if (parsed.minDateISO && parsed.maxDateISO) {
         setDateFrom(parsed.minDateISO);
@@ -143,7 +151,7 @@ export const BankReconcileView: React.FC<BankReconcileViewProps> = ({
       }
       setActiveTab('high_confidence');
       setKindFilter('all');
-      showToast(`Đã đọc ${parsed.transactions.length} giao dịch ghi có từ sao kê!`);
+      showToast(`Đã đọc ${parsed.transactions.length} giao dịch ghi có!`);
     } catch (err: any) {
       alert('Không đọc được file Excel sao kê VCB: ' + (err?.message || String(err)));
     } finally {
@@ -179,8 +187,7 @@ export const BankReconcileView: React.FC<BankReconcileViewProps> = ({
     reconcileResult.items.forEach(item => {
       if (item.category !== 'high_confidence') return;
       k.all++;
-      const top = item.candidates[0];
-      const kinds = top?.matchKinds || [];
+      const kinds = item.candidates[0]?.matchKinds || [];
       if (kinds.includes('maKH')) k.maKH++;
       if (kinds.includes('footprint')) k.footprint++;
       if (kinds.includes('name') || kinds.includes('phone')) k.name_phone++;
@@ -196,8 +203,7 @@ export const BankReconcileView: React.FC<BankReconcileViewProps> = ({
       if (item.category !== activeTab) return false;
 
       if (activeTab === 'high_confidence' && kindFilter !== 'all') {
-        const top = item.candidates[0];
-        const kinds = top?.matchKinds || [];
+        const kinds = item.candidates[0]?.matchKinds || [];
         if (kindFilter === 'maKH' && !kinds.includes('maKH')) return false;
         if (kindFilter === 'footprint' && !kinds.includes('footprint')) return false;
         if (kindFilter === 'name_phone' && !kinds.includes('name') && !kinds.includes('phone')) return false;
@@ -224,7 +230,6 @@ export const BankReconcileView: React.FC<BankReconcileViewProps> = ({
     const qNorm = normalizeBankPayerText(query);
     const cleanNum = query.replace(/[.,\s]/g, '');
 
-    // Nếu chưa gõ từ khóa tìm kiếm -> tự gợi ý các hộ ĐANG NỢ ĐÚNG SỐ TIỀN CK
     if (!qNorm && !cleanNum) {
       return customers
         .filter(c => c.balance > 0 && Math.round(c.balance) === creditAmount)
@@ -265,13 +270,24 @@ export const BankReconcileView: React.FC<BankReconcileViewProps> = ({
     });
   };
 
-  const getCustomFootprint = (txKey: string, defaultPayer: string, customerName?: string) => {
+  const getCleanFootprintForCustomer = (
+    txKey: string,
+    defaultPayer: string,
+    customerName?: string,
+    existingFootprints?: string[]
+  ): string => {
     if (footprintInputs[txKey] !== undefined) return footprintInputs[txKey];
-    if (!defaultPayer) return '';
-    if (customerName && normalizeBankPayerText(defaultPayer) === normalizeBankPayerText(customerName)) {
+    const clean = (defaultPayer || '').trim();
+    if (!clean) return '';
+    if (customerName && isSameAsCustomerName(clean, customerName)) return '';
+    const cleanNorm = normalizeBankPayerText(clean);
+    if (
+      Array.isArray(existingFootprints) &&
+      existingFootprints.some(fp => normalizeBankPayerText(fp) === cleanNorm)
+    ) {
       return '';
     }
-    return defaultPayer;
+    return clean;
   };
 
   const openEditMode = (tx: BankStatementTx, initialCand?: BankReconcileCandidate) => {
@@ -284,7 +300,10 @@ export const BankReconcileView: React.FC<BankReconcileViewProps> = ({
         searchQuery: '',
         payMode: initialCust && isExact ? 'full' : 'ck',
         customPayAmount: String(tx.credit),
-        footprintText: getCustomFootprint(tx.txKey, tx.extractedPayer, initialCust?.name) || tx.extractedPayer || ''
+        footprintText:
+          getCleanFootprintForCustomer(tx.txKey, tx.extractedPayer, initialCust?.name, initialCust?.payerFootprints) ||
+          tx.extractedPayer ||
+          ''
       }
     }));
   };
@@ -341,32 +360,41 @@ export const BankReconcileView: React.FC<BankReconcileViewProps> = ({
     [reconcileResult.items]
   );
 
+  const formatShortReason = (reasons: string[]) => {
+    const kept: string[] = [];
+    reasons.forEach(r => {
+      if (r.startsWith('Có Mã KH')) kept.push(r.replace('Có ', ''));
+      else if (r.startsWith('Dấu chân:')) kept.push(r);
+      else if (r === 'Trùng tên KH') kept.push('Đúng tên');
+      else if (r === 'Khớp SĐT') kept.push('Đúng SĐT');
+      else if (r.startsWith('Thu cùng ngày')) kept.push('Cùng ngày');
+    });
+    return kept.length > 0 ? kept.join(' · ') : reasons.slice(0, 2).join(' · ');
+  };
+
   const renderEditPanel = (tx: BankStatementTx, draft: EditDraftState) => {
     const matchedList = searchCustomersForEdit(draft.searchQuery, tx.credit);
     const selectedCust = draft.customer;
 
     return (
-      <div className="bg-blue-50/70 border-2 border-blue-300 rounded-xl p-3 space-y-2.5">
+      <div className="bg-blue-50 border-2 border-blue-300 rounded-xl p-3.5 space-y-3">
         <div className="flex items-center justify-between gap-2">
-          <p className="text-[11px] font-black text-blue-900 uppercase flex items-center gap-1">
-            <Pencil size={13} /> Sửa đúng KH, Số tiền &amp; Lưu Dấu chân
+          <p className="text-sm font-black text-blue-900 uppercase flex items-center gap-1.5">
+            <Pencil size={15} /> Gắn đúng KH &amp; Lưu Dấu chân
           </p>
           <button
             type="button"
             onClick={() => closeEditMode(tx.txKey)}
-            className="text-slate-500 hover:text-slate-800 p-1 text-[10px] font-black uppercase"
+            className="text-slate-600 hover:text-slate-900 px-2 py-1 text-xs font-black uppercase bg-white border border-slate-200 rounded-lg"
           >
             Đóng
           </button>
         </div>
 
-        {/* Tìm KH đúng */}
-        <div className="space-y-1.5">
-          <label className="text-[10px] font-black text-slate-600 uppercase block">
-            1. Chọn đúng Khách hàng:
-          </label>
+        {/* 1. Tìm KH đúng */}
+        <div className="space-y-2">
           <div className="relative">
-            <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
               value={draft.searchQuery}
@@ -376,8 +404,8 @@ export const BankReconcileView: React.FC<BankReconcileViewProps> = ({
                   [tx.txKey]: { ...draft, searchQuery: e.target.value }
                 }))
               }
-              placeholder="Gõ Mã KH (1389), Tên KH hoặc số tiền..."
-              className="w-full bg-white border border-blue-200 rounded-xl pl-8 pr-8 py-2 text-xs font-bold text-slate-800 outline-none focus:border-blue-500"
+              placeholder="Gõ Mã KH, Tên KH hoặc số tiền..."
+              className="w-full bg-white border border-blue-300 rounded-xl pl-9 pr-9 py-2.5 text-sm font-bold text-slate-900 outline-none focus:border-blue-600"
             />
             {draft.searchQuery && (
               <button
@@ -388,21 +416,21 @@ export const BankReconcileView: React.FC<BankReconcileViewProps> = ({
                     [tx.txKey]: { ...draft, searchQuery: '' }
                   }))
                 }
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-rose-500"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-rose-500 p-1"
               >
-                <X size={13} />
+                <X size={16} />
               </button>
             )}
           </div>
 
           {!draft.searchQuery && matchedList.length > 0 && (
-            <p className="text-[10px] font-bold text-emerald-700">
-              💡 Gợi ý hộ đang nợ đúng +{formatCurrency(tx.credit)}:
+            <p className="text-[13px] font-bold text-emerald-800">
+              Gợi ý hộ đang nợ đúng +{formatCurrency(tx.credit)}:
             </p>
           )}
 
           {matchedList.length > 0 && (
-            <div className="max-h-40 overflow-y-auto space-y-1 bg-white/80 p-1.5 rounded-xl border border-blue-100">
+            <div className="max-h-52 overflow-y-auto space-y-1.5">
               {matchedList.map(mc => {
                 const isSelected = selectedCust?.id === mc.id;
                 const cleanMa = String(mc.maKH || '').replace(/\u200B/g, '').trim();
@@ -422,21 +450,21 @@ export const BankReconcileView: React.FC<BankReconcileViewProps> = ({
                         }
                       }));
                     }}
-                    className={`w-full text-left p-2 rounded-lg border flex items-center justify-between gap-2 transition-all ${
+                    className={`w-full text-left px-3 py-2.5 rounded-xl border flex items-center justify-between gap-2 transition-all ${
                       isSelected
                         ? 'bg-blue-600 text-white border-blue-700'
-                        : 'bg-white text-slate-800 border-slate-200 hover:border-blue-400'
+                        : 'bg-white text-slate-900 border-slate-200 hover:border-blue-400'
                     }`}
                   >
                     <div className="min-w-0">
-                      <p className="text-[11px] font-black uppercase truncate">
+                      <p className="text-sm font-black uppercase truncate">
                         [{mc.listType === 'list2' ? 'B2' : 'B1'}-{cleanMa}] {mc.name}
                       </p>
-                      <p className={`text-[10px] font-bold truncate ${isSelected ? 'text-blue-100' : 'text-slate-500'}`}>
+                      <p className={`text-[12px] font-semibold truncate ${isSelected ? 'text-blue-100' : 'text-slate-600'}`}>
                         ĐC: {mc.address || '---'}
                       </p>
                     </div>
-                    <span className={`text-[11px] font-black shrink-0 tabular-nums ${isSelected ? 'text-white' : mc.balance > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
+                    <span className={`text-sm font-black shrink-0 tabular-nums ${isSelected ? 'text-white' : mc.balance > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
                       {mc.balance > 0 ? `Nợ ${formatCurrency(mc.balance)}` : 'Đã thu'}
                     </span>
                   </button>
@@ -446,97 +474,77 @@ export const BankReconcileView: React.FC<BankReconcileViewProps> = ({
           )}
         </div>
 
-        {/* KH đã chọn + Số tiền sửa */}
+        {/* 2. KH đã chọn + Số tiền */}
         {selectedCust && (
-          <div className="bg-white border border-blue-200 rounded-xl p-2.5 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-black text-blue-800 uppercase truncate">
-                Đang chọn: [{selectedCust.listType === 'list2' ? 'B2' : 'B1'}-{String(selectedCust.maKH).replace(/\u200B/g, '')}] {selectedCust.name}
+          <div className="bg-white border border-blue-200 rounded-xl p-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <p className="text-sm font-black text-blue-900 uppercase">
+                [{selectedCust.listType === 'list2' ? 'B2' : 'B1'}-{String(selectedCust.maKH).replace(/\u200B/g, '')}] {selectedCust.name}
               </p>
-              <span className="text-[11px] font-black text-rose-600 shrink-0 tabular-nums">
-                {selectedCust.balance > 0 ? `Nợ ${formatCurrency(selectedCust.balance)}` : 'Đã thu App'}
+              <span className="text-sm font-black text-rose-600 tabular-nums">
+                {selectedCust.balance > 0 ? `Nợ ${formatCurrency(selectedCust.balance)}` : 'Đã thu trên App'}
               </span>
             </div>
 
             {selectedCust.balance > 0 && (
-              <div className="space-y-1.5">
-                <label className="text-[10px] font-black text-slate-600 uppercase block">
-                  2. Số tiền thu cho KH này:
-                </label>
-                <div className="flex gap-1.5 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setEditDraftByTx(prev => ({
-                        ...prev,
-                        [tx.txKey]: { ...draft, payMode: 'full' }
-                      }))
-                    }
-                    className={`px-2.5 py-1.5 rounded-lg text-[10px] font-black uppercase border ${
-                      draft.payMode === 'full'
-                        ? 'bg-emerald-600 text-white border-emerald-700'
-                        : 'bg-slate-50 text-slate-700 border-slate-200'
-                    }`}
-                  >
-                    Thu đủ hết ({formatCurrency(selectedCust.balance)})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setEditDraftByTx(prev => ({
-                        ...prev,
-                        [tx.txKey]: { ...draft, payMode: 'ck' }
-                      }))
-                    }
-                    className={`px-2.5 py-1.5 rounded-lg text-[10px] font-black uppercase border ${
-                      draft.payMode === 'ck'
-                        ? 'bg-blue-600 text-white border-blue-700'
-                        : 'bg-slate-50 text-slate-700 border-slate-200'
-                    }`}
-                  >
-                    Đúng số CK ({formatCurrency(tx.credit)})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setEditDraftByTx(prev => ({
-                        ...prev,
-                        [tx.txKey]: { ...draft, payMode: 'custom' }
-                      }))
-                    }
-                    className={`px-2.5 py-1.5 rounded-lg text-[10px] font-black uppercase border ${
-                      draft.payMode === 'custom'
-                        ? 'bg-amber-600 text-white border-amber-700'
-                        : 'bg-slate-50 text-slate-700 border-slate-200'
-                    }`}
-                  >
-                    Nhập số khác
-                  </button>
-                </div>
-
-                {draft.payMode === 'custom' && (
-                  <input
-                    type="number"
-                    value={draft.customPayAmount}
-                    onChange={e =>
-                      setEditDraftByTx(prev => ({
-                        ...prev,
-                        [tx.txKey]: { ...draft, customPayAmount: e.target.value }
-                      }))
-                    }
-                    placeholder="Nhập số tiền thực thu..."
-                    className="w-full bg-slate-50 border border-amber-300 rounded-xl px-3 py-1.5 text-xs font-black text-slate-900 outline-none focus:border-amber-500"
-                  />
-                )}
+              <div className="flex gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setEditDraftByTx(prev => ({ ...prev, [tx.txKey]: { ...draft, payMode: 'full' } }))}
+                  className={`px-3 py-2 rounded-lg text-xs font-black uppercase border ${
+                    draft.payMode === 'full'
+                      ? 'bg-emerald-600 text-white border-emerald-700'
+                      : 'bg-slate-50 text-slate-800 border-slate-300'
+                  }`}
+                >
+                  Thu đủ ({formatCurrency(selectedCust.balance)})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditDraftByTx(prev => ({ ...prev, [tx.txKey]: { ...draft, payMode: 'ck' } }))}
+                  className={`px-3 py-2 rounded-lg text-xs font-black uppercase border ${
+                    draft.payMode === 'ck'
+                      ? 'bg-blue-600 text-white border-blue-700'
+                      : 'bg-slate-50 text-slate-800 border-slate-300'
+                  }`}
+                >
+                  Theo CK ({formatCurrency(tx.credit)})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditDraftByTx(prev => ({ ...prev, [tx.txKey]: { ...draft, payMode: 'custom' } }))}
+                  className={`px-3 py-2 rounded-lg text-xs font-black uppercase border ${
+                    draft.payMode === 'custom'
+                      ? 'bg-amber-600 text-white border-amber-700'
+                      : 'bg-slate-50 text-slate-800 border-slate-300'
+                  }`}
+                >
+                  Số khác
+                </button>
               </div>
+            )}
+
+            {selectedCust.balance > 0 && draft.payMode === 'custom' && (
+              <input
+                type="number"
+                value={draft.customPayAmount}
+                onChange={e =>
+                  setEditDraftByTx(prev => ({
+                    ...prev,
+                    [tx.txKey]: { ...draft, customPayAmount: e.target.value }
+                  }))
+                }
+                placeholder="Nhập số tiền thực thu..."
+                className="w-full bg-slate-50 border border-amber-400 rounded-xl px-3 py-2 text-sm font-black text-slate-900 outline-none"
+              />
             )}
           </div>
         )}
 
-        {/* Dấu chân sẽ lưu */}
+        {/* 3. Dấu chân sẽ lưu (Tâm điểm) */}
         <div className="space-y-1">
-          <label className="text-[10px] font-black text-indigo-700 uppercase flex items-center gap-1">
-            <Footprints size={12} /> 3. Dấu chân lưu lại (để lần sau quét tự đúng):
+          <label className="text-[13px] font-black text-indigo-800 flex items-center gap-1.5">
+            <Footprints size={15} /> Dấu chân lưu lại (tháng sau tự nhận diện):
           </label>
           <input
             type="text"
@@ -548,24 +556,24 @@ export const BankReconcileView: React.FC<BankReconcileViewProps> = ({
               }))
             }
             placeholder="Tên người chuyển hộ hoặc SĐT..."
-            className="w-full bg-white border border-indigo-200 rounded-xl px-3 py-2 text-xs font-black text-slate-900 uppercase outline-none focus:border-indigo-500"
+            className="w-full bg-white border-2 border-indigo-300 rounded-xl px-3 py-2.5 text-sm font-black text-slate-900 uppercase outline-none focus:border-indigo-600"
           />
         </div>
 
-        <div className="flex gap-1.5 pt-1">
+        <div className="flex gap-2">
           <button
             type="button"
             disabled={!selectedCust}
             onClick={() => handleSaveEdit(tx, draft)}
-            className="flex-1 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white py-2.5 px-3 rounded-xl font-black uppercase text-xs flex items-center justify-center gap-1.5 shadow-sm active:scale-95"
+            className="flex-1 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white py-2.5 px-4 rounded-xl font-black uppercase text-sm flex items-center justify-center gap-1.5 shadow-sm active:scale-95"
           >
-            <CheckCheck size={16} />
-            <span>Lưu đúng KH &amp; Lưu Dấu chân</span>
+            <CheckCheck size={18} />
+            <span>Lưu KH &amp; Dấu chân</span>
           </button>
           <button
             type="button"
             onClick={() => closeEditMode(tx.txKey)}
-            className="px-3 py-2 bg-white border border-slate-300 text-slate-700 rounded-xl font-black uppercase text-[10px] active:scale-95"
+            className="px-4 py-2.5 bg-white border border-slate-300 text-slate-700 rounded-xl font-black uppercase text-sm active:scale-95"
           >
             Hủy
           </button>
@@ -575,42 +583,41 @@ export const BankReconcileView: React.FC<BankReconcileViewProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 bg-slate-50 z-[150] flex flex-col pt-[calc(0.5rem+var(--sat))]">
-      {/* Header */}
-      <header className="px-3 py-2.5 flex items-center justify-between gap-2 bg-white border-b shadow-xs shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
-          <button onClick={onBack} className="p-1.5 text-slate-800 active:scale-90 shrink-0" title="Quay lại">
-            <ChevronLeft size={26} />
-          </button>
+    <div className="fixed inset-0 bg-slate-100 z-[150] flex flex-col pt-[calc(0.5rem+var(--sat))]">
+      {/* Header gọn, căn giữa max-w-3xl */}
+      <header className="bg-white border-b border-slate-200 shadow-xs shrink-0">
+        <div className="max-w-3xl mx-auto px-3 py-2.5 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
+            <button onClick={onBack} className="p-1.5 text-slate-800 active:scale-90 shrink-0" title="Quay lại">
+              <ChevronLeft size={26} />
+            </button>
             <div className="p-2 bg-emerald-100 text-emerald-700 rounded-xl shrink-0">
               <Landmark size={20} />
             </div>
             <div className="min-w-0">
-              <h2 className="text-sm sm:text-base font-black uppercase italic text-slate-900 truncate">
-                Tra Soát Sao Kê VCB
+              <h2 className="text-base sm:text-lg font-black uppercase text-slate-900 truncate leading-tight">
+                Tra Soát VCB
               </h2>
-              <p className="text-[10px] font-bold text-slate-500 truncate">
-                TK Trần Ngọc Tòng • Chỉ lọc khách chuẩn (Không Nhóm)
+              <p className="text-xs font-bold text-indigo-700 truncate flex items-center gap-1">
+                <Footprints size={13} className="shrink-0" />
+                <span>Đã nhớ {totalSavedFootprints} dấu chân KH</span>
               </p>
             </div>
           </div>
-        </div>
 
-        <button
-          type="button"
-          onClick={onBackupCloud}
-          className="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-black uppercase text-[10px] flex items-center gap-1.5 shadow-sm border-b-2 border-emerald-800 active:scale-95 shrink-0"
-          title="Lưu kết quả & Dấu chân lên Google Sheets"
-        >
-          <CloudUpload size={15} />
-          <span>Lưu Cloud</span>
-        </button>
+          <button
+            type="button"
+            onClick={onBackupCloud}
+            className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-black uppercase text-xs flex items-center gap-1.5 shadow-sm active:scale-95 shrink-0"
+          >
+            <CloudUpload size={16} />
+            <span>Lưu Cloud</span>
+          </button>
+        </div>
       </header>
 
-      <div className="flex-1 overflow-y-auto p-3 space-y-3 pb-24">
-        {/* Khu vực nạp file Excel Sao kê VCB */}
-        <div className="bg-white border-2 border-dashed border-emerald-300 rounded-2xl p-3.5 shadow-xs space-y-3">
+      <div className="flex-1 overflow-y-auto pb-24">
+        <div className="max-w-3xl mx-auto p-3 space-y-3">
           <input
             ref={fileInputRef}
             type="file"
@@ -618,186 +625,197 @@ export const BankReconcileView: React.FC<BankReconcileViewProps> = ({
             className="hidden"
             onChange={handleFileChange}
           />
-          <button
-            type="button"
-            disabled={isLoading}
-            onClick={() => fileInputRef.current?.click()}
-            className="w-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white py-3 px-4 rounded-xl font-black uppercase text-xs flex items-center justify-center gap-2 shadow-md border-b-4 border-emerald-800 active:scale-95 transition-all"
-          >
-            <FileSpreadsheet size={18} />
-            <span>{isLoading ? 'Đang đọc file VCB...' : parseResult ? `Đổi file sao kê khác (${fileName})` : 'Nạp Excel Sao kê Vietcombank (.xlsx / .xls)'}</span>
-          </button>
 
-          {parseResult && (
-            <div className="space-y-2.5 pt-2 border-t border-slate-100">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span className="text-[10px] font-black uppercase text-slate-600 flex items-center gap-1">
-                  <Calendar size={13} className="text-emerald-600" /> Khoảng ngày sao kê:
-                </span>
-                <div className="flex gap-1.5 flex-wrap">
+          {/* Khu vực nạp file (tự thu gọn còn 1 dòng khi đã nạp file) */}
+          {!parseResult ? (
+            <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-xs">
+              <button
+                type="button"
+                disabled={isLoading}
+                onClick={() => fileInputRef.current?.click()}
+                className="w-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white py-3.5 px-4 rounded-xl font-black uppercase text-sm flex items-center justify-center gap-2 shadow-sm active:scale-95"
+              >
+                <FileSpreadsheet size={20} />
+                <span>{isLoading ? 'Đang đọc file sao kê...' : 'Nạp Excel Sao kê VCB (.xlsx / .xls)'}</span>
+              </button>
+
+              <div className="space-y-2 text-sm font-semibold text-slate-700 leading-relaxed">
+                <p className="font-black text-slate-900 flex items-center gap-1.5">
+                  <Sparkles size={16} className="text-emerald-600" /> Quy trình nhớ Dấu chân từng tháng:
+                </p>
+                <p>• <b>Chưa ghi Có</b>: Hiện các hộ khớp chuẩn nhưng App chưa thu → bấm <b>THU ĐỦ</b> hoặc <b>SỬA</b>.</p>
+                <p>• <b>Đã có App</b>: Tự động đối chiếu khách đã thu &amp; cho khóa nhanh.</p>
+                <p>• <b>Gắn Dấu chân</b>: Khách chưa rõ tên → gắn 1 lần, các tháng sau tự khớp 100%.</p>
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* Thanh điều khiển siêu gọn 1 hàng */}
+              <div className="bg-white border border-slate-200 rounded-2xl p-2.5 shadow-xs space-y-2.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
                   <button
                     type="button"
-                    onClick={() => {
-                      setDateFrom(parseResult.minDateISO);
-                      setDateTo(parseResult.maxDateISO);
-                    }}
-                    className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase border active:scale-95 ${
-                      dateFrom === parseResult.minDateISO && dateTo === parseResult.maxDateISO
-                        ? 'bg-emerald-600 text-white border-emerald-700'
-                        : 'bg-slate-100 text-slate-700 border-slate-200'
-                    }`}
+                    disabled={isLoading}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black uppercase flex items-center gap-1.5 active:scale-95 min-w-0 max-w-full"
                   >
-                    Cả file
+                    <FileSpreadsheet size={15} className="shrink-0" />
+                    <span className="truncate">{isLoading ? 'Đang đọc...' : fileName}</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!parseResult.maxDateISO) return;
-                      const d15 = shiftIsoDays(parseResult.maxDateISO, -14);
-                      setDateFrom(d15 > parseResult.minDateISO ? d15 : parseResult.minDateISO);
-                      setDateTo(parseResult.maxDateISO);
-                    }}
-                    className="px-2.5 py-1 bg-white text-slate-700 border border-slate-200 rounded-lg text-[10px] font-black uppercase active:scale-95"
-                  >
-                    15 ngày cuối
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!parseResult.maxDateISO) return;
-                      const d7 = shiftIsoDays(parseResult.maxDateISO, -6);
-                      setDateFrom(d7 > parseResult.minDateISO ? d7 : parseResult.minDateISO);
-                      setDateTo(parseResult.maxDateISO);
-                    }}
-                    className="px-2.5 py-1 bg-white text-slate-700 border border-slate-200 rounded-lg text-[10px] font-black uppercase active:scale-95"
-                  >
-                    7 ngày cuối
-                  </button>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setShowDateControls(prev => !prev)}
+                      className="px-2.5 py-1.5 bg-slate-100 text-slate-800 rounded-xl text-xs font-black flex items-center gap-1"
+                    >
+                      <Calendar size={14} className="text-emerald-600" />
+                      <span>Ngày</span>
+                      {showDateControls ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setHidePreviouslyReconciled(!hidePreviouslyReconciled)}
+                      className={`px-2.5 py-1.5 rounded-xl text-xs font-black flex items-center gap-1 ${
+                        hidePreviouslyReconciled
+                          ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                          : 'bg-slate-200 text-slate-700'
+                      }`}
+                    >
+                      {hidePreviouslyReconciled ? <EyeOff size={14} /> : <Eye size={14} />}
+                      <span>Đã ẩn: {reconcileResult.previouslyReconciledCount}</span>
+                    </button>
+                  </div>
                 </div>
+
+                {showDateControls && (
+                  <div className="pt-2 border-t border-slate-100 space-y-2">
+                    <div className="flex gap-1.5 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDateFrom(parseResult.minDateISO);
+                          setDateTo(parseResult.maxDateISO);
+                        }}
+                        className="px-3 py-1.5 rounded-lg text-xs font-black bg-emerald-50 text-emerald-800 border border-emerald-200"
+                      >
+                        Cả file
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!parseResult.maxDateISO) return;
+                          const d15 = shiftIsoDays(parseResult.maxDateISO, -14);
+                          setDateFrom(d15 > parseResult.minDateISO ? d15 : parseResult.minDateISO);
+                          setDateTo(parseResult.maxDateISO);
+                        }}
+                        className="px-3 py-1.5 rounded-lg text-xs font-black bg-slate-100 text-slate-800"
+                      >
+                        15 ngày cuối
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!parseResult.maxDateISO) return;
+                          const d7 = shiftIsoDays(parseResult.maxDateISO, -6);
+                          setDateFrom(d7 > parseResult.minDateISO ? d7 : parseResult.minDateISO);
+                          setDateTo(parseResult.maxDateISO);
+                        }}
+                        className="px-3 py-1.5 rounded-lg text-xs font-black bg-slate-100 text-slate-800"
+                      >
+                        7 ngày cuối
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="date"
+                        value={dateFrom}
+                        onChange={e => setDateFrom(e.target.value)}
+                        className="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-sm font-bold text-slate-900 outline-none"
+                      />
+                      <input
+                        type="date"
+                        value={dateTo}
+                        onChange={e => setDateTo(e.target.value)}
+                        className="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-sm font-bold text-slate-900 outline-none"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="text-[9px] font-black uppercase text-slate-400 ml-1 block">Từ ngày</label>
-                  <input
-                    type="date"
-                    value={dateFrom}
-                    onChange={e => setDateFrom(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-black text-slate-800 outline-none focus:border-emerald-500"
-                  />
-                </div>
-                <div>
-                  <label className="text-[9px] font-black uppercase text-slate-400 ml-1 block">Đến ngày</label>
-                  <input
-                    type="date"
-                    value={dateTo}
-                    onChange={e => setDateTo(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-black text-slate-800 outline-none focus:border-emerald-500"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-2 bg-slate-50 px-3 py-2 rounded-xl border border-slate-200">
-                <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
-                  {hidePreviouslyReconciled ? <EyeOff size={14} className="text-emerald-600" /> : <Eye size={14} className="text-slate-500" />}
-                  Ẩn dòng đã khóa/bỏ qua ({reconcileResult.previouslyReconciledCount})
-                </span>
+              {/* 3 Tab lớn, rõ ràng */}
+              <div className="grid grid-cols-3 gap-2">
                 <button
                   type="button"
-                  onClick={() => setHidePreviouslyReconciled(!hidePreviouslyReconciled)}
-                  className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase ${
-                    hidePreviouslyReconciled ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-slate-700'
+                  onClick={() => setActiveTab('high_confidence')}
+                  className={`py-2.5 px-2 rounded-2xl border-2 text-center transition-all ${
+                    activeTab === 'high_confidence'
+                      ? 'bg-rose-600 text-white border-rose-700 shadow-sm'
+                      : 'bg-white text-slate-800 border-slate-200'
                   }`}
                 >
-                  {hidePreviouslyReconciled ? 'Đang BẬT' : 'Đang TẮT'}
+                  <span className="block text-2xl font-black leading-none tabular-nums">{counts.high_confidence}</span>
+                  <span className="text-xs font-black mt-1 block">Chưa ghi Có</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('matched_paid')}
+                  className={`py-2.5 px-2 rounded-2xl border-2 text-center transition-all ${
+                    activeTab === 'matched_paid'
+                      ? 'bg-emerald-600 text-white border-emerald-700 shadow-sm'
+                      : 'bg-white text-slate-800 border-slate-200'
+                  }`}
+                >
+                  <span className="block text-2xl font-black leading-none tabular-nums">{counts.matched_paid}</span>
+                  <span className="text-xs font-black mt-1 block">Đã có App</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('unmatched')}
+                  className={`py-2.5 px-2 rounded-2xl border-2 text-center transition-all ${
+                    activeTab === 'unmatched'
+                      ? 'bg-indigo-600 text-white border-indigo-700 shadow-sm'
+                      : 'bg-white text-slate-800 border-slate-200'
+                  }`}
+                >
+                  <span className="block text-2xl font-black leading-none tabular-nums">{counts.unmatched}</span>
+                  <span className="text-xs font-black mt-1 block">Gắn Dấu chân</span>
                 </button>
               </div>
-            </div>
-          )}
-        </div>
 
-        {!parseResult ? (
-          <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-2.5 text-xs text-slate-600 font-bold shadow-xs">
-            <p className="font-black text-slate-900 uppercase text-xs flex items-center gap-1.5">
-              <Sparkles size={16} className="text-emerald-600" /> Cách xử lý nhanh 3 nút
-            </p>
-            <p>1. <b>THU ĐỦ</b>: Đúng khách hàng &amp; đúng tiền → Bấm thu đủ &amp; tự động lưu lại Dấu chân.</p>
-            <p>2. <b>SỬA</b>: Chưa đúng KH hoặc lệch số tiền → Tìm đúng KH, chọn số tiền thu &amp; <b>lưu lại Dấu chân</b> cho tháng sau quét chuẩn 100%.</p>
-            <p>3. <b>BỎ QUA</b>: Giao dịch không phải tiền nước → Bấm ẩn ngay lập tức.</p>
-          </div>
-        ) : (
-          <>
-            {/* 3 Tab Siêu Rõ Ràng */}
-            <div className="grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => setActiveTab('high_confidence')}
-                className={`p-2.5 rounded-2xl border-2 text-center transition-all ${
-                  activeTab === 'high_confidence'
-                    ? 'bg-rose-600 text-white border-rose-700 shadow-md'
-                    : 'bg-white text-slate-800 border-rose-200'
-                }`}
-              >
-                <span className="block text-xl font-black leading-none tabular-nums">{counts.high_confidence}</span>
-                <span className="text-[10px] font-black uppercase mt-1 block">Chưa ghi Có</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab('matched_paid')}
-                className={`p-2.5 rounded-2xl border-2 text-center transition-all ${
-                  activeTab === 'matched_paid'
-                    ? 'bg-emerald-600 text-white border-emerald-700 shadow-md'
-                    : 'bg-white text-slate-700 border-slate-200'
-                }`}
-              >
-                <span className="block text-xl font-black leading-none tabular-nums">{counts.matched_paid}</span>
-                <span className="text-[10px] font-black uppercase mt-1 block">Đã có App (Bỏ qua)</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab('unmatched')}
-                className={`p-2.5 rounded-2xl border-2 text-center transition-all ${
-                  activeTab === 'unmatched'
-                    ? 'bg-slate-700 text-white border-slate-800 shadow-md'
-                    : 'bg-white text-slate-500 border-slate-200'
-                }`}
-              >
-                <span className="block text-xl font-black leading-none tabular-nums">{counts.unmatched}</span>
-                <span className="text-[10px] font-black uppercase mt-1 block">Chưa rõ / Gắn dấu</span>
-              </button>
-            </div>
-
-            {/* Ô tìm nhanh + lọc theo Mã/Dấu chân */}
-            <div className="space-y-2">
+              {/* Ô tìm kiếm to rõ */}
               <div className="relative">
-                <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                <Search size={17} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
                 <input
                   type="text"
                   value={searchTxText}
                   onChange={e => setSearchTxText(e.target.value)}
-                  placeholder="Tìm nhanh Mã KH (1710), Tên KH, Số tiền (90000)..."
-                  className="w-full bg-white border border-slate-200 rounded-xl pl-9 pr-9 py-2.5 text-xs font-bold text-slate-800 outline-none focus:border-emerald-500 shadow-xs"
+                  placeholder="Tìm Mã KH, Tên hoặc Số tiền..."
+                  className="w-full bg-white border border-slate-300 rounded-xl pl-10 pr-10 py-2.5 text-sm font-bold text-slate-900 outline-none focus:border-emerald-600 shadow-xs"
                 />
                 {searchTxText && (
                   <button
                     type="button"
                     onClick={() => setSearchTxText('')}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-rose-500 p-1"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-rose-600 p-1"
                   >
-                    <X size={14} />
+                    <X size={16} />
                   </button>
                 )}
               </div>
 
+              {/* Bộ lọc phụ cho Tab Chưa ghi Có */}
               {activeTab === 'high_confidence' && kindCounts.all > 0 && (
-                <div className="flex items-center gap-1.5 flex-wrap text-[10px] font-black uppercase">
+                <div className="flex items-center gap-1.5 flex-wrap text-xs font-black">
                   <button
                     type="button"
                     onClick={() => setKindFilter('all')}
-                    className={`px-2.5 py-1.5 rounded-lg border ${
-                      kindFilter === 'all' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200'
+                    className={`px-3 py-1.5 rounded-lg border ${
+                      kindFilter === 'all' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-300'
                     }`}
                   >
                     Tất cả ({kindCounts.all})
@@ -805,48 +823,35 @@ export const BankReconcileView: React.FC<BankReconcileViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setKindFilter('maKH')}
-                    className={`px-2.5 py-1.5 rounded-lg border ${
-                      kindFilter === 'maKH' ? 'bg-blue-600 text-white border-blue-700' : 'bg-white text-blue-700 border-blue-200'
+                    className={`px-3 py-1.5 rounded-lg border ${
+                      kindFilter === 'maKH' ? 'bg-blue-600 text-white border-blue-700' : 'bg-white text-blue-800 border-blue-200'
                     }`}
                   >
-                    Có Mã KH ({kindCounts.maKH})
+                    Mã KH ({kindCounts.maKH})
                   </button>
                   <button
                     type="button"
                     onClick={() => setKindFilter('footprint')}
-                    className={`px-2.5 py-1.5 rounded-lg border ${
-                      kindFilter === 'footprint' ? 'bg-indigo-600 text-white border-indigo-700' : 'bg-white text-indigo-700 border-indigo-200'
+                    className={`px-3 py-1.5 rounded-lg border ${
+                      kindFilter === 'footprint' ? 'bg-indigo-600 text-white border-indigo-700' : 'bg-white text-indigo-800 border-indigo-200'
                     }`}
                   >
-                    Theo Dấu chân ({kindCounts.footprint})
+                    Dấu chân ({kindCounts.footprint})
                   </button>
                   <button
                     type="button"
                     onClick={() => setKindFilter('name_phone')}
-                    className={`px-2.5 py-1.5 rounded-lg border ${
-                      kindFilter === 'name_phone' ? 'bg-emerald-600 text-white border-emerald-700' : 'bg-white text-emerald-700 border-emerald-200'
+                    className={`px-3 py-1.5 rounded-lg border ${
+                      kindFilter === 'name_phone' ? 'bg-emerald-600 text-white border-emerald-700' : 'bg-white text-emerald-800 border-emerald-200'
                     }`}
                   >
-                    Theo Tên / SĐT ({kindCounts.name_phone})
+                    Tên / SĐT ({kindCounts.name_phone})
                   </button>
                 </div>
               )}
-            </div>
 
-            {activeTab === 'high_confidence' && counts.high_confidence > 0 && (
-              <div className="bg-rose-50 border-2 border-rose-200 rounded-xl p-3 flex items-center gap-2.5">
-                <AlertTriangle size={20} className="text-rose-600 shrink-0" />
-                <p className="text-xs font-black text-rose-800 uppercase leading-snug">
-                  CÓ {counts.high_confidence} KHÁCH HÀNG CHƯA GHI CÓ TRÊN APP (ĐÚNG KH → BẤM THU ĐỦ • SAI KH/TIỀN → BẤM SỬA ĐỂ LƯU DẤU CHÂN)
-                </p>
-              </div>
-            )}
-
-            {activeTab === 'matched_paid' && counts.matched_paid > 0 && (
-              <div className="space-y-2">
-                <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 text-[11px] font-bold text-emerald-800">
-                  ✅ App đã ghi Có cho các khách hàng bên dưới rồi nên tự động bỏ qua. Bấm khóa để lần sau không hiện lại.
-                </div>
+              {/* Nút hành động hàng loạt gọn 1 dòng */}
+              {activeTab === 'matched_paid' && counts.matched_paid > 0 && (
                 <button
                   type="button"
                   onClick={() => {
@@ -854,330 +859,309 @@ export const BankReconcileView: React.FC<BankReconcileViewProps> = ({
                     onConfirmBatchChecked(matchedPaidKeys, dateTo || parseResult.maxDateISO);
                     showToast(`Đã khóa ${matchedPaidKeys.length} dòng Đã có App!`);
                   }}
-                  className="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 px-3 rounded-xl font-black uppercase text-[11px] flex items-center justify-center gap-1.5 active:scale-95 shadow-sm"
+                  className="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 px-4 rounded-xl font-black uppercase text-sm flex items-center justify-center gap-2 active:scale-95 shadow-sm"
                 >
-                  <CheckCheck size={16} />
-                  <span>Khóa toàn bộ {matchedPaidKeys.length} dòng Đã có App</span>
+                  <CheckCheck size={18} />
+                  <span>Khóa toàn bộ {matchedPaidKeys.length} dòng đã có App</span>
                 </button>
-              </div>
-            )}
+              )}
 
-            {activeTab === 'unmatched' && counts.unmatched > 0 && (
-              <div className="space-y-2">
-                <div className="bg-slate-100 border border-slate-200 rounded-xl p-2.5 text-[11px] font-bold text-slate-600">
-                  ⚪ Các dòng này chưa có Mã KH và chưa có Dấu chân → Hệ thống bỏ qua mặc định. Bấm <b>Sửa / Gắn KH</b> nếu muốn gắn vào hộ &amp; <b>Lưu Dấu chân</b> cho các tháng sau.
-                </div>
+              {activeTab === 'unmatched' && counts.unmatched > 0 && (
                 <button
                   type="button"
                   onClick={() => {
                     markSessionHidden(unmatchedKeys);
                     onConfirmBatchChecked(unmatchedKeys, dateTo || parseResult.maxDateISO);
-                    showToast(`Đã bỏ qua & ẩn ${unmatchedKeys.length} dòng chưa rõ!`);
+                    showToast(`Đã bỏ qua ${unmatchedKeys.length} dòng!`);
                   }}
-                  className="w-full bg-slate-700 hover:bg-slate-800 text-white py-2 px-3 rounded-xl font-black uppercase text-[10px] flex items-center justify-center gap-1.5 active:scale-95"
+                  className="w-full bg-slate-700 hover:bg-slate-800 text-white py-2.5 px-4 rounded-xl font-black uppercase text-xs flex items-center justify-center gap-1.5 active:scale-95"
                 >
-                  <Ban size={14} />
-                  <span>Bỏ qua &amp; Ẩn toàn bộ {unmatchedKeys.length} dòng chưa rõ</span>
+                  <Ban size={15} />
+                  <span>Bỏ qua hết {unmatchedKeys.length} dòng chưa gắn</span>
                 </button>
-              </div>
-            )}
+              )}
 
-            {/* Danh sách hiển thị */}
-            <div className="space-y-3">
-              {displayedItems.length === 0 ? (
-                <div className="bg-white border border-slate-200 rounded-2xl p-6 text-center space-y-1.5">
-                  {activeTab === 'high_confidence' && counts.high_confidence === 0 ? (
-                    <>
-                      <p className="text-sm font-black text-emerald-700 uppercase">✅ Đã xử lý sạch mục này!</p>
-                      <p className="text-xs font-bold text-slate-500">
-                        Không còn khách hàng khớp chuẩn nào chưa ghi Có trên App.
-                      </p>
-                    </>
-                  ) : (
-                    <p className="text-xs font-bold text-slate-400">
-                      Không có giao dịch nào trong mục này.
+              {/* Danh sách giao dịch — Chữ to, ít chữ thừa, dễ quét mắt */}
+              <div className="space-y-2.5">
+                {displayedItems.length === 0 ? (
+                  <div className="bg-white border border-slate-200 rounded-2xl p-6 text-center space-y-1">
+                    <p className="text-base font-black text-emerald-700">
+                      {activeTab === 'high_confidence' && counts.high_confidence === 0
+                        ? 'Không có khách hàng bị sót!'
+                        : 'Danh sách trống'}
                     </p>
-                  )}
-                </div>
-              ) : (
-                displayedItems.map(item => {
-                  const { tx } = item;
-                  const isExpanded = expandedDetailKeys.has(tx.txKey);
-                  const activeEditDraft = editDraftByTx[tx.txKey];
+                    <p className="text-sm font-semibold text-slate-500">
+                      {activeTab === 'high_confidence' && counts.high_confidence === 0
+                        ? 'Chuyển sang tab "Gắn Dấu chân" để ghi nhớ thêm người chuyển hộ.'
+                        : 'Thử đổi từ khóa tìm kiếm hoặc nạp file sao kê khác.'}
+                    </p>
+                  </div>
+                ) : (
+                  displayedItems.map(item => {
+                    const { tx } = item;
+                    const isExpanded = expandedDetailKeys.has(tx.txKey);
+                    const shortMemo = formatShortBankDetail(tx.detail);
+                    const activeEditDraft = editDraftByTx[tx.txKey];
 
-                  // TAB 2: ĐÃ GHI CÓ TRÊN APP
-                  if (item.category === 'matched_paid' && item.matchedPaidCandidate) {
-                    const paidCand = item.matchedPaidCandidate;
-                    const customFp = getCustomFootprint(tx.txKey, tx.extractedPayer, paidCand.name);
-                    return (
-                      <div key={tx.txKey} className="bg-white border border-emerald-200 rounded-2xl p-3 shadow-xs space-y-2">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="bg-slate-100 text-slate-700 text-[10px] font-black px-2 py-0.5 rounded-md">
-                                {tx.dateStr}
-                              </span>
-                              <span className="bg-emerald-100 text-emerald-800 text-[10px] font-black px-2 py-0.5 rounded-md">
-                                ĐÃ CÓ APP • BỎ QUA
-                              </span>
+                    // ================= TAB 2: ĐÃ CÓ APP (Siêu gọn, chữ to rõ) =================
+                    if (item.category === 'matched_paid' && item.matchedPaidCandidate) {
+                      const paidCand = item.matchedPaidCandidate;
+                      const newFp = getCleanFootprintForCustomer(
+                        tx.txKey,
+                        tx.extractedPayer,
+                        paidCand.name,
+                        paidCand.footprints
+                      );
+                      return (
+                        <div key={tx.txKey} className="bg-white border border-emerald-200 rounded-2xl p-3.5 shadow-xs space-y-2">
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <p className="text-[17px] font-black text-slate-900 uppercase leading-snug">
+                                <span className="text-emerald-700 mr-1.5">
+                                  {paidCand.listType === 'list2' ? 'B2' : 'B1'}-{paidCand.maKH}
+                                </span>
+                                {paidCand.name}
+                              </p>
+                              <p className="text-[13px] font-bold text-emerald-800 mt-0.5">
+                                {tx.dateStr} · {formatShortReason(paidCand.reasons)}
+                              </p>
                             </div>
-                            <p className="text-xs font-black text-emerald-950 uppercase mt-1 truncate">
-                              [{paidCand.listType === 'list2' ? 'Bộ 2' : 'Bộ 1'} - {paidCand.maKH}] {paidCand.name}
+                            <span className="text-[19px] font-black text-emerald-700 shrink-0 tabular-nums">
+                              +{formatCurrency(tx.credit)}
+                            </span>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => toggleExpandDetail(tx.txKey)}
+                            className="w-full text-left bg-slate-50 rounded-xl px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-slate-100 transition-colors"
+                          >
+                            <p className={isExpanded ? 'break-words' : 'truncate'}>
+                              {isExpanded ? tx.detail : shortMemo}
                             </p>
-                            <p className="text-[10px] font-bold text-emerald-700">
-                              App đã thu: {formatCurrency(paidCand.paid)} • {paidCand.reasons.join(' • ')}
+                          </button>
+
+                          <div className="flex items-center justify-end gap-2 flex-wrap">
+                            {newFp && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  markSessionHidden([tx.txKey]);
+                                  onApproveCustomerPayment(paidCand.id, paidCand.paid, newFp, tx.txKey, tx.dateISO);
+                                }}
+                                className="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black flex items-center gap-1.5 active:scale-95"
+                              >
+                                <Footprints size={14} />
+                                <span>Lưu dấu "{newFp}"</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleSkip(tx)}
+                              className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-black uppercase active:scale-95"
+                            >
+                              Bỏ qua
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    // ================= TAB 1: CHƯA GHI CÓ (Ưu tiên cao nhất) =================
+                    if (item.category === 'high_confidence') {
+                      const topCand = item.candidates[0];
+                      const cleanFp = getCleanFootprintForCustomer(
+                        tx.txKey,
+                        tx.extractedPayer,
+                        topCand?.name,
+                        topCand?.footprints
+                      );
+
+                      return (
+                        <div key={tx.txKey} className="bg-white border-2 border-rose-300 rounded-2xl p-4 shadow-sm space-y-3">
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <span className="inline-block bg-rose-600 text-white text-xs font-black px-2 py-0.5 rounded-md uppercase mr-2">
+                                Chưa ghi Có
+                              </span>
+                              <span className="text-sm font-bold text-slate-600">{tx.dateStr}</span>
+                              {tx.extractedPayer && (
+                                <p className="text-[14px] font-black text-indigo-800 uppercase mt-1 flex items-center gap-1.5">
+                                  <Footprints size={15} className="shrink-0" />
+                                  <span className="truncate">Người CK: {tx.extractedPayer}</span>
+                                </p>
+                              )}
+                            </div>
+                            <span className="text-xl font-black text-emerald-700 shrink-0 tabular-nums">
+                              +{formatCurrency(tx.credit)}
+                            </span>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => toggleExpandDetail(tx.txKey)}
+                            className="w-full text-left bg-slate-50 rounded-xl px-3 py-2 text-[13px] font-semibold text-slate-700"
+                          >
+                            <p className={isExpanded ? 'break-words' : 'line-clamp-2'}>
+                              {isExpanded ? tx.detail : shortMemo}
+                            </p>
+                          </button>
+
+                          {activeEditDraft ? (
+                            renderEditPanel(tx, activeEditDraft)
+                          ) : (
+                            <>
+                              {/* Ô Dấu chân nổi bật */}
+                              <div className="flex items-center gap-2 bg-indigo-50 border border-indigo-200 rounded-xl px-3 py-2">
+                                <Footprints size={16} className="text-indigo-600 shrink-0" />
+                                <input
+                                  type="text"
+                                  value={cleanFp}
+                                  onChange={e => setFootprintInputs(prev => ({ ...prev, [tx.txKey]: e.target.value }))}
+                                  placeholder="Dấu chân (trùng tên KH thì để trống)"
+                                  className="flex-1 min-w-0 bg-transparent text-sm font-black text-indigo-950 uppercase outline-none placeholder:normal-case placeholder:font-semibold placeholder:text-indigo-400"
+                                />
+                              </div>
+
+                              <div className="space-y-2.5">
+                                {item.candidates.map(cand => {
+                                  const isExactAmount = Math.round(cand.balance) === tx.credit;
+                                  const diffAmount = tx.credit - Math.round(cand.balance);
+                                  const fpForCand = getCleanFootprintForCustomer(
+                                    tx.txKey,
+                                    tx.extractedPayer,
+                                    cand.name,
+                                    cand.footprints
+                                  );
+
+                                  return (
+                                    <div
+                                      key={cand.id}
+                                      className={`p-3.5 rounded-xl border space-y-2.5 ${
+                                        isExactAmount ? 'bg-amber-50 border-amber-300' : 'bg-slate-50 border-slate-200'
+                                      }`}
+                                    >
+                                      <div className="flex items-start justify-between gap-3">
+                                        <div className="min-w-0">
+                                          <p className="text-[17px] font-black text-slate-900 uppercase leading-snug">
+                                            <span className="text-blue-700 mr-1.5">
+                                              {cand.listType === 'list2' ? 'B2' : 'B1'}-{cand.maKH}
+                                            </span>
+                                            {cand.name}
+                                          </p>
+                                          <p className="text-[13px] font-bold text-slate-700 mt-0.5">
+                                            {formatShortReason(cand.reasons)}
+                                          </p>
+                                        </div>
+
+                                        <div className="text-right shrink-0">
+                                          <span className="text-sm font-black text-rose-600 block tabular-nums">
+                                            Nợ: {formatCurrency(cand.balance)}
+                                          </span>
+                                          <span className={`text-xs font-black block tabular-nums ${isExactAmount ? 'text-emerald-700' : 'text-amber-700'}`}>
+                                            {isExactAmount
+                                              ? 'Đúng tiền'
+                                              : diffAmount > 0
+                                                ? `Dư +${formatCurrency(diffAmount)}`
+                                                : `Thiếu ${formatCurrency(Math.abs(diffAmount))}`}
+                                          </span>
+                                        </div>
+                                      </div>
+
+                                      <div className="flex gap-2">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleThuDu(tx, cand, fpForCand)}
+                                          className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 px-3 rounded-xl font-black uppercase text-sm flex items-center justify-center gap-1.5 shadow-sm active:scale-95"
+                                        >
+                                          <CheckCheck size={17} />
+                                          <span>THU ĐỦ</span>
+                                        </button>
+
+                                        <button
+                                          type="button"
+                                          onClick={() => openEditMode(tx, cand)}
+                                          className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-black uppercase text-sm flex items-center gap-1 active:scale-95 shrink-0"
+                                        >
+                                          <Pencil size={15} />
+                                          <span>SỬA</span>
+                                        </button>
+
+                                        <button
+                                          type="button"
+                                          onClick={() => handleSkip(tx)}
+                                          className="px-3.5 py-2.5 bg-slate-200 hover:bg-slate-300 text-slate-800 rounded-xl font-black uppercase text-sm active:scale-95 shrink-0"
+                                        >
+                                          BỎ QUA
+                                        </button>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      );
+                    }
+
+                    // ================= TAB 3: GẮN DẤU CHÂN (Tối giản, chữ to, 1 chạm gắn) =================
+                    return (
+                      <div key={tx.txKey} className="bg-white border border-slate-200 rounded-2xl p-3.5 shadow-xs space-y-2.5">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="text-[16px] font-black text-indigo-900 uppercase leading-snug flex items-center gap-1.5">
+                              <Footprints size={16} className="text-indigo-600 shrink-0" />
+                              <span className="truncate">{tx.extractedPayer || 'Chưa rõ người CK'}</span>
+                            </p>
+                            <p className="text-[13px] font-bold text-slate-600 mt-0.5">
+                              {tx.dateStr}
                             </p>
                           </div>
-                          <span className="text-sm font-black text-emerald-700 shrink-0 tabular-nums">
+                          <span className="text-[19px] font-black text-emerald-700 shrink-0 tabular-nums">
                             +{formatCurrency(tx.credit)}
                           </span>
                         </div>
 
-                        <div
+                        <button
+                          type="button"
                           onClick={() => toggleExpandDetail(tx.txKey)}
-                          className="bg-slate-50 border border-slate-100 rounded-xl px-2.5 py-1.5 text-[10px] font-bold text-slate-500 cursor-pointer"
+                          className="w-full text-left bg-slate-50 rounded-xl px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-slate-100"
                         >
-                          <p className={isExpanded ? 'break-words' : 'line-clamp-1'}>{tx.detail}</p>
-                        </div>
-
-                        <div className="flex justify-end gap-1.5">
-                          {customFp && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                markSessionHidden([tx.txKey]);
-                                onApproveCustomerPayment(paidCand.id, paidCand.paid, customFp, tx.txKey, tx.dateISO);
-                              }}
-                              className="px-2.5 py-1.5 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-lg text-[10px] font-black uppercase active:scale-95"
-                            >
-                              + Lưu dấu chân "{customFp}" &amp; Khóa
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => handleSkip(tx)}
-                            className="px-2.5 py-1.5 bg-slate-100 text-slate-600 rounded-lg text-[10px] font-black uppercase active:scale-95"
-                          >
-                            Bỏ qua
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  }
-
-                  // TAB 1: CHƯA GHI CÓ TRÊN APP
-                  if (item.category === 'high_confidence') {
-                    const topCand = item.candidates[0];
-                    const customFp = getCustomFootprint(tx.txKey, tx.extractedPayer, topCand?.name);
-                    return (
-                      <div key={tx.txKey} className="bg-white border-2 border-rose-300 rounded-2xl p-3.5 shadow-sm space-y-2.5">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="bg-slate-100 text-slate-700 text-[10px] font-black px-2 py-0.5 rounded-md">
-                                {tx.dateStr}
-                              </span>
-                              <span className="bg-rose-600 text-white text-[10px] font-black px-2 py-0.5 rounded-md uppercase">
-                                CHƯA GHI CÓ TRÊN APP
-                              </span>
-                              {tx.extractedMaKHs.length > 0 && (
-                                <span className="bg-blue-100 text-blue-800 text-[10px] font-black px-2 py-0.5 rounded-md">
-                                  Mã CK: {tx.extractedMaKHs.join(', ')}
-                                </span>
-                              )}
-                            </div>
-
-                            {tx.extractedPayer && (
-                              <p className="text-[11px] font-black text-indigo-800 uppercase mt-1 flex items-center gap-1">
-                                <Footprints size={13} className="shrink-0 text-indigo-500" />
-                                <span className="truncate">Người CK: {tx.extractedPayer}</span>
-                              </p>
-                            )}
-                          </div>
-
-                          <div className="text-right shrink-0">
-                            <span className="text-lg font-black text-emerald-700 block tabular-nums">
-                              +{formatCurrency(tx.credit)}
-                            </span>
-                          </div>
-                        </div>
-
-                        <div
-                          onClick={() => toggleExpandDetail(tx.txKey)}
-                          className="bg-slate-50 border border-slate-100 rounded-xl px-2.5 py-1.5 text-[11px] font-bold text-slate-600 cursor-pointer"
-                        >
-                          <p className={isExpanded ? 'break-words' : 'line-clamp-2'}>{tx.detail}</p>
-                        </div>
+                          <p className={isExpanded ? 'break-words' : 'truncate'}>
+                            {isExpanded ? tx.detail : shortMemo}
+                          </p>
+                        </button>
 
                         {activeEditDraft ? (
                           renderEditPanel(tx, activeEditDraft)
                         ) : (
-                          <>
-                            <div className="flex items-center gap-1.5 bg-indigo-50/70 border border-indigo-100 rounded-xl px-2.5 py-1.5">
-                              <Footprints size={13} className="text-indigo-500 shrink-0" />
-                              <span className="text-[10px] font-black text-indigo-700 uppercase shrink-0">Dấu chân lưu:</span>
-                              <input
-                                type="text"
-                                value={customFp}
-                                onChange={e => setFootprintInputs(prev => ({ ...prev, [tx.txKey]: e.target.value }))}
-                                placeholder="(Tùy chọn) Tên người chuyển hộ để nhớ tháng sau..."
-                                className="flex-1 min-w-0 bg-transparent text-[11px] font-black text-slate-800 uppercase outline-none"
-                              />
-                            </div>
-
-                            <div className="space-y-2">
-                              {item.candidates.map(cand => {
-                                const isExactAmount = Math.round(cand.balance) === tx.credit;
-                                const diffAmount = tx.credit - Math.round(cand.balance);
-                                const fpForCand = getCustomFootprint(tx.txKey, tx.extractedPayer, cand.name) || tx.extractedPayer || '';
-
-                                return (
-                                  <div
-                                    key={cand.id}
-                                    className={`p-3 rounded-xl border space-y-2.5 ${
-                                      isExactAmount ? 'bg-amber-50/80 border-amber-300' : 'bg-slate-50 border-slate-200'
-                                    }`}
-                                  >
-                                    <div className="flex items-start justify-between gap-2">
-                                      <div className="min-w-0">
-                                        <p className="text-sm font-black text-slate-900 uppercase break-words">
-                                          <span className="text-blue-700">[{cand.listType === 'list2' ? 'Bộ 2' : 'Bộ 1'} - {cand.maKH}]</span> {cand.name}
-                                        </p>
-                                        {cand.address && (
-                                          <p className="text-[10px] font-bold text-slate-500 truncate">ĐC: {cand.address}</p>
-                                        )}
-                                        <div className="flex flex-wrap gap-1 mt-1">
-                                          {cand.reasons.map((r, rIdx) => (
-                                            <span
-                                              key={rIdx}
-                                              className={`text-[10px] font-black px-2 py-0.5 rounded-md border ${
-                                                r.startsWith('Có Mã KH')
-                                                  ? 'bg-blue-600 text-white border-blue-700'
-                                                  : r.startsWith('Dấu chân')
-                                                    ? 'bg-indigo-600 text-white border-indigo-700'
-                                                    : 'bg-white text-slate-700 border-slate-200'
-                                              }`}
-                                            >
-                                              {r}
-                                            </span>
-                                          ))}
-                                        </div>
-                                      </div>
-
-                                      <div className="text-right shrink-0">
-                                        <span className="text-xs font-black text-rose-600 block tabular-nums">
-                                          Nợ App: {formatCurrency(cand.balance)}
-                                        </span>
-                                        {isExactAmount ? (
-                                          <span className="text-[10px] font-black text-emerald-700 block">
-                                            ✓ Đúng tiền &amp; KH
-                                          </span>
-                                        ) : (
-                                          <span className="text-[10px] font-black text-amber-700 block tabular-nums">
-                                            {diffAmount > 0 ? `Lệch dư +${formatCurrency(diffAmount)}` : `Lệch thiếu ${formatCurrency(Math.abs(diffAmount))}`}
-                                          </span>
-                                        )}
-                                      </div>
-                                    </div>
-
-                                    {/* 3 nút chuẩn theo thiết kế: THU ĐỦ • SỬA • BỎ QUA */}
-                                    <div className="flex gap-1.5">
-                                      <button
-                                        type="button"
-                                        onClick={() => handleThuDu(tx, cand, fpForCand)}
-                                        className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 px-3 rounded-xl font-black uppercase text-xs flex items-center justify-center gap-1.5 shadow-sm active:scale-95"
-                                      >
-                                        <CheckCheck size={16} />
-                                        <span>THU ĐỦ ({formatCurrency(cand.balance)})</span>
-                                      </button>
-
-                                      <button
-                                        type="button"
-                                        onClick={() => openEditMode(tx, cand)}
-                                        className="px-3.5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-black uppercase text-xs flex items-center justify-center gap-1 active:scale-95 shrink-0"
-                                      >
-                                        <Pencil size={14} />
-                                        <span>SỬA</span>
-                                      </button>
-
-                                      <button
-                                        type="button"
-                                        onClick={() => handleSkip(tx)}
-                                        className="px-3 py-2.5 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-xl font-black uppercase text-xs active:scale-95 shrink-0"
-                                      >
-                                        BỎ QUA
-                                      </button>
-                                    </div>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          </>
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => openEditMode(tx)}
+                              className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white py-2.5 px-3 rounded-xl font-black uppercase text-sm flex items-center justify-center gap-1.5 active:scale-95"
+                            >
+                              <Footprints size={16} />
+                              <span>Gắn KH &amp; Lưu dấu</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleSkip(tx)}
+                              className="px-4 py-2.5 bg-slate-200 hover:bg-slate-300 text-slate-800 rounded-xl font-black uppercase text-sm active:scale-95 shrink-0"
+                            >
+                              Bỏ qua
+                            </button>
+                          </div>
                         )}
                       </div>
                     );
-                  }
-
-                  // TAB 3: CHƯA RÕ / KHÔNG KHỚP (SỬA để gắn đúng KH + Lưu Dấu chân, hoặc BỎ QUA)
-                  return (
-                    <div key={tx.txKey} className="bg-white border border-slate-200 rounded-2xl p-3 shadow-xs space-y-2.5">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="bg-slate-100 text-slate-700 text-[10px] font-black px-2 py-0.5 rounded-md">
-                              {tx.dateStr}
-                            </span>
-                            <span className="text-[10px] font-mono font-bold text-slate-400">
-                              CT: {tx.docNo}
-                            </span>
-                          </div>
-                          {tx.extractedPayer && (
-                            <p className="text-[11px] font-black text-indigo-800 uppercase mt-1 flex items-center gap-1 truncate">
-                              <Footprints size={13} className="shrink-0 text-indigo-500" />
-                              <span className="truncate">Người CK: {tx.extractedPayer}</span>
-                            </p>
-                          )}
-                        </div>
-                        <span className="text-base font-black text-emerald-700 shrink-0 tabular-nums">
-                          +{formatCurrency(tx.credit)}
-                        </span>
-                      </div>
-
-                      <div
-                        onClick={() => toggleExpandDetail(tx.txKey)}
-                        className="bg-slate-50 border border-slate-100 rounded-xl px-2.5 py-1.5 text-[11px] font-bold text-slate-600 cursor-pointer"
-                      >
-                        <p className={isExpanded ? 'break-words' : 'line-clamp-2'}>{tx.detail}</p>
-                      </div>
-
-                      {activeEditDraft ? (
-                        renderEditPanel(tx, activeEditDraft)
-                      ) : (
-                        <div className="flex gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => openEditMode(tx)}
-                            className="flex-1 bg-blue-600 hover:bg-blue-700 text-white py-2 px-3 rounded-xl font-black uppercase text-[11px] flex items-center justify-center gap-1.5 active:scale-95"
-                          >
-                            <Pencil size={13} />
-                            <span>Sửa / Gắn đúng KH &amp; Lưu Dấu chân</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleSkip(tx)}
-                            className="px-3 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-xl font-black uppercase text-[11px] active:scale-95 shrink-0"
-                          >
-                            Bỏ qua
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </>
-        )}
+                  })
+                )}
+              </div>
+            </>
+          )}
+        </div>
       </div>
     </div>
   );
