@@ -266,6 +266,26 @@ export const useWaterData = () => {
   };
 
   const closePeriod = () => {
+    try {
+      const now = new Date();
+      const periodMonth = `${now.getMonth() + 1}/${now.getFullYear()}`;
+      const raw = localStorage.getItem('water_prev_month_cache_v1');
+      const cache = raw ? JSON.parse(raw) : {};
+      customers.forEach(c => {
+        const cleanMaKH = String(c.maKH || '').replace(/\u200B/g, '').trim();
+        if (!cleanMaKH) return;
+        cache[`${c.listType}:${cleanMaKH}`] = {
+          found: true,
+          consumption: Number(c.volume) || 0,
+          periodLabel: periodMonth,
+          fetchedAt: Date.now()
+        };
+      });
+      localStorage.setItem('water_prev_month_cache_v1', JSON.stringify(cache));
+    } catch {
+      // ignore storage errors
+    }
+
     const nextMonthCustomers = customers.map(c => {
       const nextOldIndex = c.newIndex > 0 ? c.newIndex : c.oldIndex;
       return calculateRow({

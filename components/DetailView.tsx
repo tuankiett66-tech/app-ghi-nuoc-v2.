@@ -1,9 +1,46 @@
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { ChevronLeft, ChevronDown, Calendar, Pencil, QrCode, X, MessageCircle, Plus, CheckCheck, Copy, Trash2, FileText, Users, Search, ArrowRight, History, Loader2, TrendingUp, TrendingDown, Footprints } from 'lucide-react';
 import { Customer, CustomerHistoryRecord, SystemConfig, WaterGroup } from '../types';
 import { formatCurrency, parseSafe, copyToClipboard, getMeterStatus, normalizePhoneForZalo, openZaloChat, generateVietQrUrl, normalizeString } from '../utils';
 import { AlertTriangle, Clock } from 'lucide-react';
+
+interface PrevMonthCacheEntry {
+  found: boolean;
+  consumption: number;
+  periodLabel: string;
+  fetchedAt: number;
+}
+
+const PREV_MONTH_CACHE_KEY = 'water_prev_month_cache_v1';
+const PREV_MONTH_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 giờ
+
+const readPrevMonthCache = (): Record<string, PrevMonthCacheEntry> => {
+  try {
+    const raw = localStorage.getItem(PREV_MONTH_CACHE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+};
+
+const writePrevMonthCache = (key: string, entry: PrevMonthCacheEntry) => {
+  try {
+    const map = readPrevMonthCache();
+    map[key] = entry;
+    localStorage.setItem(PREV_MONTH_CACHE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+};
+
+const formatPrevMonthBadgeLabel = (entry: PrevMonthCacheEntry): string => {
+  if (!entry.found) return 'T.trước: --';
+  const rawLabel = String(entry.periodLabel || '').trim();
+  const shortMonth = rawLabel.match(/^(\d{1,2})(?:\/\d{2,4})?$/);
+  const prefix = shortMonth ? `T${shortMonth[1]}` : 'T.trước';
+  return `${prefix}: ${entry.consumption} m³`;
+};
 
 interface DetailViewProps {
   customer: Customer;
@@ -60,6 +97,10 @@ export const DetailView: React.FC<DetailViewProps> = ({
   const [copiedHistory, setCopiedHistory] = useState(false);
   const [newFootprintInput, setNewFootprintInput] = useState("");
   const [showAddFootprint, setShowAddFootprint] = useState(false);
+  const [prevMonthEntry, setPrevMonthEntry] = useState<PrevMonthCacheEntry | null>(null);
+  const [prevMonthLoading, setPrevMonthLoading] = useState(false);
+  const fetchHistoryRef = useRef(onFetchHistory);
+  fetchHistoryRef.current = onFetchHistory;
 
   const customerGroups = useMemo(() => {
     return groups.filter(g =>
@@ -172,6 +213,65 @@ export const DetailView: React.FC<DetailViewProps> = ({
     setShowAddFootprint(false);
   }, [customer.id, config.globalRecordDate]);
 
+  // Tự động lấy số m³ tháng gần nhất (có cache 6 giờ để chuyển KH tức thì)
+  useEffect(() => {
+    const cleanMaKH = String(customer.maKH || '').replace(/\u200B/g, '').trim();
+    const cacheKey = `${customer.listType}:${cleanMaKH}`;
+    const cache = readPrevMonthCache();
+    const cached = cache[cacheKey];
+
+    if (cached && Date.now() - cached.fetchedAt < PREV_MONTH_CACHE_TTL_MS) {
+      setPrevMonthEntry(cached);
+      setPrevMonthLoading(false);
+      return;
+    }
+
+    const fetcher = fetchHistoryRef.current;
+    if (!fetcher || !config.sheetUrl?.trim() || !cleanMaKH) {
+      setPrevMonthEntry(cached || null);
+      setPrevMonthLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setPrevMonthEntry(cached || null);
+    setPrevMonthLoading(true);
+
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetcher(cleanMaKH, customer.listType, 1);
+        if (cancelled) return;
+        if (res.status === 'success' && Array.isArray(res.history)) {
+          const latest = res.history.find(r => r.found);
+          const entry: PrevMonthCacheEntry = latest
+            ? {
+                found: true,
+                consumption: Number(latest.consumption) || 0,
+                periodLabel: latest.periodLabel || '',
+                fetchedAt: Date.now()
+              }
+            : {
+                found: false,
+                consumption: 0,
+                periodLabel: '',
+                fetchedAt: Date.now()
+              };
+          writePrevMonthCache(cacheKey, entry);
+          setPrevMonthEntry(entry);
+        }
+      } catch {
+        // silent fail for inline badge
+      } finally {
+        if (!cancelled) setPrevMonthLoading(false);
+      }
+    }, 180);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [customer.id, customer.maKH, customer.listType, config.sheetUrl]);
+
   const loadCustomerHistory = async (limitVal: number = historyLimit) => {
     setHistoryLimit(limitVal);
     setShowHistoryModal(true);
@@ -181,11 +281,23 @@ export const DetailView: React.FC<DetailViewProps> = ({
     }
     setHistoryLoading(true);
     setHistoryError(null);
-    const res = await onFetchHistory(customer.maKH, customer.listType, limitVal);
+    const cleanMaKH = String(customer.maKH || '').replace(/\u200B/g, '').trim();
+    const res = await onFetchHistory(cleanMaKH, customer.listType, limitVal);
     setHistoryLoading(false);
     if (res.status === 'success' && res.history) {
       setHistoryRecords(res.history);
       setHistoryTotalTabs(res.totalHistoryTabs || res.history.length);
+      const latest = res.history.find(r => r.found);
+      if (latest) {
+        const entry: PrevMonthCacheEntry = {
+          found: true,
+          consumption: Number(latest.consumption) || 0,
+          periodLabel: latest.periodLabel || '',
+          fetchedAt: Date.now()
+        };
+        writePrevMonthCache(`${customer.listType}:${cleanMaKH}`, entry);
+        setPrevMonthEntry(entry);
+      }
     } else {
       setHistoryRecords([]);
       setHistoryError(res.message || "Không thể tải lịch sử từ Google Sheets.");
@@ -298,10 +410,37 @@ export const DetailView: React.FC<DetailViewProps> = ({
 
       <div className="flex-1 space-y-3 overflow-y-auto px-1 pb-8">
         <div className="border-l-[6px] border-blue-700 pl-4 py-1 relative">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="bg-amber-400 text-slate-950 text-[16px] font-black px-3.5 py-1 rounded-lg uppercase shadow-md border border-amber-500">Mã KH: {customer.maKH}</span>
-            {customer.isSubMeter && (
-              <span className="bg-purple-600 text-white text-[11px] font-black px-2.5 py-1 rounded-lg uppercase shadow-sm animate-pulse">Đồng hồ phụ</span>
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="bg-amber-400 text-slate-950 text-[16px] font-black px-3.5 py-1 rounded-lg uppercase shadow-md border border-amber-500">Mã KH: {customer.maKH}</span>
+              {customer.isSubMeter && (
+                <span className="bg-purple-600 text-white text-[11px] font-black px-2.5 py-1 rounded-lg uppercase shadow-sm animate-pulse">Đồng hồ phụ</span>
+              )}
+            </div>
+            {onFetchHistory && (
+              <button
+                type="button"
+                onClick={() => loadCustomerHistory(3)}
+                className={`px-2.5 py-1 rounded-lg text-[13px] font-black flex items-center gap-1 border shadow-xs active:scale-95 transition-all shrink-0 tabular-nums ${
+                  prevMonthEntry?.found
+                    ? 'bg-sky-50 text-sky-900 border-sky-300'
+                    : 'bg-slate-50 text-slate-500 border-slate-200'
+                }`}
+                title="Bấm xem lịch sử 3 tháng gần nhất"
+              >
+                {prevMonthLoading ? (
+                  <Loader2 size={13} className="animate-spin text-sky-600 shrink-0" />
+                ) : (
+                  <History size={13} className={prevMonthEntry?.found ? 'text-sky-600 shrink-0' : 'text-slate-400 shrink-0'} />
+                )}
+                <span>
+                  {prevMonthEntry
+                    ? formatPrevMonthBadgeLabel(prevMonthEntry)
+                    : prevMonthLoading
+                      ? 'T.trước: ...'
+                      : 'Lịch sử'}
+                </span>
+              </button>
             )}
           </div>
           <div className="flex items-center gap-2 mt-2">
