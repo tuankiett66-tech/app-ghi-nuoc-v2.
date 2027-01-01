@@ -2277,4 +2277,123 @@ export const reconcileBankTransactions = (
   };
 };
 
+// =========================================================================
+// CACHE SỐ m³ THÁNG TRƯỚC CHO TOÀN BỘ 1.800 KH (HIỂN THỊ TỨC THÌ TRÊN DETAILVIEW)
+// =========================================================================
 
+export interface PrevMonthCacheEntry {
+  found: boolean;
+  consumption: number;
+  periodLabel: string;
+  fetchedAt: number;
+}
+
+export interface PrevMonthBulkPayload {
+  list1Period?: string;
+  list2Period?: string;
+  map?: Record<string, number>;
+}
+
+export interface PrevMonthBulkMeta {
+  syncedAt: number;
+  count: number;
+  list1Period: string;
+  list2Period: string;
+}
+
+export const PREV_MONTH_CACHE_KEY = 'water_prev_month_cache_v1';
+export const PREV_MONTH_BULK_META_KEY = 'water_prev_month_bulk_meta_v1';
+export const PREV_MONTH_UPDATED_EVENT = 'water_prev_volumes_updated';
+export const PREV_MONTH_FOUND_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 ngày (luôn có sẵn khi đi ghi nước offline)
+export const PREV_MONTH_MISS_TTL_MS = 12 * 60 * 60 * 1000;       // 12 giờ cho mã chưa có lịch sử
+
+const emitPrevMonthUpdated = () => {
+  try {
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new CustomEvent(PREV_MONTH_UPDATED_EVENT));
+    }
+  } catch {
+    // ignore in non-browser environments
+  }
+};
+
+export const readPrevMonthCache = (): Record<string, PrevMonthCacheEntry> => {
+  try {
+    const raw = localStorage.getItem(PREV_MONTH_CACHE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+};
+
+export const writePrevMonthCacheEntry = (key: string, entry: PrevMonthCacheEntry) => {
+  try {
+    const map = readPrevMonthCache();
+    map[key] = entry;
+    localStorage.setItem(PREV_MONTH_CACHE_KEY, JSON.stringify(map));
+    emitPrevMonthUpdated();
+  } catch {
+    // ignore storage errors
+  }
+};
+
+export const readPrevMonthBulkMeta = (): PrevMonthBulkMeta | null => {
+  try {
+    const raw = localStorage.getItem(PREV_MONTH_BULK_META_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+};
+
+export const saveBulkPrevVolumes = (payload: PrevMonthBulkPayload | null | undefined): number => {
+  if (!payload || !payload.map || typeof payload.map !== 'object') return 0;
+  try {
+    const existing = readPrevMonthCache();
+    const now = Date.now();
+    const list1Period = String(payload.list1Period || '').trim();
+    const list2Period = String(payload.list2Period || '').trim();
+    let count = 0;
+
+    Object.entries(payload.map).forEach(([rawKey, rawVal]) => {
+      const colonIdx = rawKey.indexOf(':');
+      if (colonIdx === -1) return;
+      const listType = rawKey.slice(0, colonIdx);
+      const cleanMaKH = rawKey.slice(colonIdx + 1).replace(/\u200B/g, '').replace(/^'/, '').trim();
+      if (!cleanMaKH || (listType !== 'list1' && listType !== 'list2')) return;
+      const consumption = Number(rawVal);
+      if (Number.isNaN(consumption)) return;
+      const key = `${listType}:${cleanMaKH}`;
+      existing[key] = {
+        found: true,
+        consumption,
+        periodLabel: listType === 'list2' ? list2Period : list1Period,
+        fetchedAt: now
+      };
+      count++;
+    });
+
+    if (count > 0) {
+      localStorage.setItem(PREV_MONTH_CACHE_KEY, JSON.stringify(existing));
+      const meta: PrevMonthBulkMeta = {
+        syncedAt: now,
+        count,
+        list1Period,
+        list2Period
+      };
+      localStorage.setItem(PREV_MONTH_BULK_META_KEY, JSON.stringify(meta));
+      emitPrevMonthUpdated();
+    }
+    return count;
+  } catch {
+    return 0;
+  }
+};
+
+export const formatPrevMonthBadgeLabel = (entry: PrevMonthCacheEntry): string => {
+  if (!entry.found) return 'T.trước: --';
+  const rawLabel = String(entry.periodLabel || '').trim();
+  const shortMonth = rawLabel.match(/^(\d{1,2})(?:\/\d{2,4})?$/);
+  const prefix = shortMonth ? `T${shortMonth[1]}` : 'T.trước';
+  return `${prefix}: ${entry.consumption} m³`;
+};

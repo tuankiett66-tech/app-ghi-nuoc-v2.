@@ -2,7 +2,7 @@
 import React, { useState } from 'react';
 import { X, CloudUpload, FileSpreadsheet, Trash2, Globe } from 'lucide-react';
 import { SystemConfig } from '../types';
-import { parseSafe } from '../utils';
+import { parseSafe, copyToClipboard } from '../utils';
 import { APPS_SCRIPT_V4_9 } from './ScriptContent';
 
 interface ConfigViewProps {
@@ -81,20 +81,20 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ config, setConfig, onBac
 
              <div className="pt-2 border-t border-slate-100 space-y-2">
                 <p className="text-[10px] text-slate-500 font-bold leading-relaxed">
-                  💡 <b>ĐỒNG BỘ V4.9 (CHÈN LỊCH SỬ KẾ BÊN TAB CONFIG + TRA CỨU 3-12 THÁNG + VAT 22 CỘT):</b> Tự động xếp 2 Tab Lịch sử mới (Bộ 01 & Bộ 02) nằm ngay kế bên Tab <i>Config</i> ở phía trái màn hình để dễ xem, hỗ trợ tra cứu <b>3 - 12 tháng gần nhất</b> từng Mã KH trên App và đầy đủ 22 cột VAT.
+                  💡 <b>ĐỒNG BỘ V4.9+ (TẢI SẴN m³ THÁNG TRƯỚC + CHÈN LỊCH SỬ KẾ CONFIG + TRA CỨU 3-12 THÁNG + VAT 22 CỘT):</b> Tự động tải sẵn số m³ tháng gần nhất của toàn bộ KH để hiển thị ngay trên Chi tiết KH (không cần bấm tải), xếp 2 Tab Lịch sử mới kế bên Tab <i>Config</i>, hỗ trợ tra cứu <b>3 - 12 tháng</b> và đủ 22 cột VAT.
                 </p>
                 <button 
                   onClick={async () => {
                     try {
-                      await navigator.clipboard.writeText(APPS_SCRIPT_V4_9);
-                      alert("📋 Đã sao chép mã Google Apps Script V4.9 thành công!\n\nHướng dẫn cập nhật giữ nguyên link cũ:\n1. Mở file Google Sheets > Tiện ích mở rộng (Extensions) > Apps Script.\n2. Chọn toàn bộ mã cũ (Ctrl+A) rồi dán đè mã V4.9 này vào và bấm Save (Lưu).\n3. Bấm Triển khai (Deploy) > Quản lý bản triển khai (Manage deployments) > Bấm biểu tượng Bút chì (Edit) > Tại ô Phiên bản (Version) chọn 'Phiên bản mới' (New version) > Bấm Triển khai (Deploy).\n\n(Cách này giữ nguyên Link Script cũ, không cần dán lại trên App!)");
+                      await copyToClipboard(APPS_SCRIPT_V4_9);
+                      alert("📋 Đã sao chép mã Google Apps Script V4.9+ thành công!\n\nHướng dẫn cập nhật giữ nguyên link cũ:\n1. Mở file Google Sheets > Tiện ích mở rộng (Extensions) > Apps Script.\n2. Chọn toàn bộ mã cũ (Ctrl+A) rồi dán đè mã này vào và bấm Save (Lưu).\n3. Bấm Triển khai (Deploy) > Quản lý bản triển khai (Manage deployments) > Bấm biểu tượng Bút chì (Edit) > Tại ô Phiên bản (Version) chọn 'Phiên bản mới' (New version) > Bấm Triển khai (Deploy).\n\n(Cách này giữ nguyên Link Script cũ, không cần dán lại trên App!)");
                     } catch (err) {
                       alert("Lỗi tải script: " + (err instanceof Error ? err.message : String(err)));
                     }
                   }} 
                   className="w-full bg-slate-100 text-slate-800 hover:bg-slate-200 py-3 rounded-xl text-[11px] font-black uppercase tracking-wider transition-all border border-slate-200 active:scale-95"
                 >
-                  📋 Copy mã Apps Script V4.9 mới nhất
+                  📋 Copy mã Apps Script V4.9+ mới nhất
                 </button>
              </div>
           </div>

@@ -2,45 +2,8 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { ChevronLeft, ChevronDown, Calendar, Pencil, QrCode, X, MessageCircle, Plus, CheckCheck, Copy, Trash2, FileText, Users, Search, ArrowRight, History, Loader2, TrendingUp, TrendingDown, Footprints } from 'lucide-react';
 import { Customer, CustomerHistoryRecord, SystemConfig, WaterGroup } from '../types';
-import { formatCurrency, parseSafe, copyToClipboard, getMeterStatus, normalizePhoneForZalo, openZaloChat, generateVietQrUrl, normalizeString } from '../utils';
+import { formatCurrency, parseSafe, copyToClipboard, getMeterStatus, normalizePhoneForZalo, openZaloChat, generateVietQrUrl, normalizeString, PrevMonthCacheEntry, PREV_MONTH_FOUND_TTL_MS, PREV_MONTH_MISS_TTL_MS, PREV_MONTH_UPDATED_EVENT, readPrevMonthCache, writePrevMonthCacheEntry, formatPrevMonthBadgeLabel } from '../utils';
 import { AlertTriangle, Clock } from 'lucide-react';
-
-interface PrevMonthCacheEntry {
-  found: boolean;
-  consumption: number;
-  periodLabel: string;
-  fetchedAt: number;
-}
-
-const PREV_MONTH_CACHE_KEY = 'water_prev_month_cache_v1';
-const PREV_MONTH_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 giờ
-
-const readPrevMonthCache = (): Record<string, PrevMonthCacheEntry> => {
-  try {
-    const raw = localStorage.getItem(PREV_MONTH_CACHE_KEY);
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
-  }
-};
-
-const writePrevMonthCache = (key: string, entry: PrevMonthCacheEntry) => {
-  try {
-    const map = readPrevMonthCache();
-    map[key] = entry;
-    localStorage.setItem(PREV_MONTH_CACHE_KEY, JSON.stringify(map));
-  } catch {
-    // ignore storage errors
-  }
-};
-
-const formatPrevMonthBadgeLabel = (entry: PrevMonthCacheEntry): string => {
-  if (!entry.found) return 'T.trước: --';
-  const rawLabel = String(entry.periodLabel || '').trim();
-  const shortMonth = rawLabel.match(/^(\d{1,2})(?:\/\d{2,4})?$/);
-  const prefix = shortMonth ? `T${shortMonth[1]}` : 'T.trước';
-  return `${prefix}: ${entry.consumption} m³`;
-};
 
 interface DetailViewProps {
   customer: Customer;
@@ -97,10 +60,19 @@ export const DetailView: React.FC<DetailViewProps> = ({
   const [copiedHistory, setCopiedHistory] = useState(false);
   const [newFootprintInput, setNewFootprintInput] = useState("");
   const [showAddFootprint, setShowAddFootprint] = useState(false);
-  const [prevMonthEntry, setPrevMonthEntry] = useState<PrevMonthCacheEntry | null>(null);
+  const [prevMonthState, setPrevMonthState] = useState<{ key: string; entry: PrevMonthCacheEntry | null }>({ key: '', entry: null });
   const [prevMonthLoading, setPrevMonthLoading] = useState(false);
   const fetchHistoryRef = useRef(onFetchHistory);
   fetchHistoryRef.current = onFetchHistory;
+
+  const cleanMaKHForBadge = String(customer.maKH || '').replace(/\u200B/g, '').trim();
+  const prevMonthCacheKey = `${customer.listType}:${cleanMaKHForBadge}`;
+  const prevMonthEntry = useMemo(() => {
+    if (prevMonthState.key === prevMonthCacheKey && prevMonthState.entry) {
+      return prevMonthState.entry;
+    }
+    return cleanMaKHForBadge ? (readPrevMonthCache()[prevMonthCacheKey] || null) : null;
+  }, [prevMonthState, prevMonthCacheKey, cleanMaKHForBadge]);
 
   const customerGroups = useMemo(() => {
     return groups.filter(g =>
@@ -213,33 +185,44 @@ export const DetailView: React.FC<DetailViewProps> = ({
     setShowAddFootprint(false);
   }, [customer.id, config.globalRecordDate]);
 
-  // Tự động lấy số m³ tháng gần nhất (có cache 6 giờ để chuyển KH tức thì)
+  // Lắng nghe khi App tải xong bảng số m³ tháng trước cho toàn bộ KH -> cập nhật tức thì
   useEffect(() => {
-    const cleanMaKH = String(customer.maKH || '').replace(/\u200B/g, '').trim();
-    const cacheKey = `${customer.listType}:${cleanMaKH}`;
-    const cache = readPrevMonthCache();
-    const cached = cache[cacheKey];
+    const handleBulkUpdated = () => {
+      const updated = readPrevMonthCache()[prevMonthCacheKey];
+      if (updated) {
+        setPrevMonthState({ key: prevMonthCacheKey, entry: updated });
+        setPrevMonthLoading(false);
+      }
+    };
+    window.addEventListener(PREV_MONTH_UPDATED_EVENT, handleBulkUpdated);
+    return () => window.removeEventListener(PREV_MONTH_UPDATED_EVENT, handleBulkUpdated);
+  }, [prevMonthCacheKey]);
 
-    if (cached && Date.now() - cached.fetchedAt < PREV_MONTH_CACHE_TTL_MS) {
-      setPrevMonthEntry(cached);
+  // Hiển thị ngay số m³ tháng gần nhất từ cache (30 ngày); chỉ gọi lẻ 1 KH khi chưa có trong cache
+  useEffect(() => {
+    const cached = cleanMaKHForBadge ? readPrevMonthCache()[prevMonthCacheKey] : undefined;
+    const ttl = cached?.found ? PREV_MONTH_FOUND_TTL_MS : PREV_MONTH_MISS_TTL_MS;
+
+    if (cached && Date.now() - cached.fetchedAt < ttl) {
+      setPrevMonthState({ key: prevMonthCacheKey, entry: cached });
       setPrevMonthLoading(false);
       return;
     }
 
     const fetcher = fetchHistoryRef.current;
-    if (!fetcher || !config.sheetUrl?.trim() || !cleanMaKH) {
-      setPrevMonthEntry(cached || null);
+    if (!fetcher || !config.sheetUrl?.trim() || !cleanMaKHForBadge) {
+      setPrevMonthState({ key: prevMonthCacheKey, entry: cached || null });
       setPrevMonthLoading(false);
       return;
     }
 
     let cancelled = false;
-    setPrevMonthEntry(cached || null);
+    setPrevMonthState({ key: prevMonthCacheKey, entry: cached || null });
     setPrevMonthLoading(true);
 
     const timer = setTimeout(async () => {
       try {
-        const res = await fetcher(cleanMaKH, customer.listType, 1);
+        const res = await fetcher(cleanMaKHForBadge, customer.listType, 1);
         if (cancelled) return;
         if (res.status === 'success' && Array.isArray(res.history)) {
           const latest = res.history.find(r => r.found);
@@ -256,8 +239,8 @@ export const DetailView: React.FC<DetailViewProps> = ({
                 periodLabel: '',
                 fetchedAt: Date.now()
               };
-          writePrevMonthCache(cacheKey, entry);
-          setPrevMonthEntry(entry);
+          writePrevMonthCacheEntry(prevMonthCacheKey, entry);
+          setPrevMonthState({ key: prevMonthCacheKey, entry });
         }
       } catch {
         // silent fail for inline badge
@@ -270,7 +253,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [customer.id, customer.maKH, customer.listType, config.sheetUrl]);
+  }, [customer.id, cleanMaKHForBadge, prevMonthCacheKey, customer.listType, config.sheetUrl]);
 
   const loadCustomerHistory = async (limitVal: number = historyLimit) => {
     setHistoryLimit(limitVal);
@@ -295,8 +278,9 @@ export const DetailView: React.FC<DetailViewProps> = ({
           periodLabel: latest.periodLabel || '',
           fetchedAt: Date.now()
         };
-        writePrevMonthCache(`${customer.listType}:${cleanMaKH}`, entry);
-        setPrevMonthEntry(entry);
+        const key = `${customer.listType}:${cleanMaKH}`;
+        writePrevMonthCacheEntry(key, entry);
+        setPrevMonthState({ key, entry });
       }
     } else {
       setHistoryRecords([]);
@@ -417,31 +401,29 @@ export const DetailView: React.FC<DetailViewProps> = ({
                 <span className="bg-purple-600 text-white text-[11px] font-black px-2.5 py-1 rounded-lg uppercase shadow-sm animate-pulse">Đồng hồ phụ</span>
               )}
             </div>
-            {onFetchHistory && (
-              <button
-                type="button"
-                onClick={() => loadCustomerHistory(3)}
-                className={`px-2.5 py-1 rounded-lg text-[13px] font-black flex items-center gap-1 border shadow-xs active:scale-95 transition-all shrink-0 tabular-nums ${
-                  prevMonthEntry?.found
-                    ? 'bg-sky-50 text-sky-900 border-sky-300'
-                    : 'bg-slate-50 text-slate-500 border-slate-200'
-                }`}
-                title="Bấm xem lịch sử 3 tháng gần nhất"
-              >
-                {prevMonthLoading ? (
-                  <Loader2 size={13} className="animate-spin text-sky-600 shrink-0" />
-                ) : (
-                  <History size={13} className={prevMonthEntry?.found ? 'text-sky-600 shrink-0' : 'text-slate-400 shrink-0'} />
-                )}
-                <span>
-                  {prevMonthEntry
-                    ? formatPrevMonthBadgeLabel(prevMonthEntry)
-                    : prevMonthLoading
-                      ? 'T.trước: ...'
-                      : 'Lịch sử'}
-                </span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => loadCustomerHistory(3)}
+              className={`px-2.5 py-1 rounded-lg text-[13.5px] font-black flex items-center gap-1 border shadow-xs active:scale-95 transition-all shrink-0 tabular-nums ${
+                prevMonthEntry?.found
+                  ? 'bg-sky-50 text-sky-900 border-sky-300'
+                  : 'bg-slate-50 text-slate-500 border-slate-200'
+              }`}
+              title="Tiêu thụ tháng gần nhất (bấm xem thêm 3 tháng)"
+            >
+              {prevMonthLoading && !prevMonthEntry ? (
+                <Loader2 size={13} className="animate-spin text-sky-600 shrink-0" />
+              ) : (
+                <History size={13} className={prevMonthEntry?.found ? 'text-sky-600 shrink-0' : 'text-slate-400 shrink-0'} />
+              )}
+              <span>
+                {prevMonthEntry
+                  ? formatPrevMonthBadgeLabel(prevMonthEntry)
+                  : prevMonthLoading
+                    ? 'T.trước: ...'
+                    : 'T.trước: --'}
+              </span>
+            </button>
           </div>
           <div className="flex items-center gap-2 mt-2">
             <h2 className="font-black uppercase text-[22px] text-slate-900 leading-tight">{customer.name}</h2>

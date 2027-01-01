@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Customer, CustomerHistoryRecord, SystemConfig, WaterGroup, LossRecord, DailySupplyReading } from '../types';
-import { parseStringOrDateToNumber, normalizeDate, normalizeMonthYear, parseSafeBool, safeJsonStringify, calculateRow, isDateStale } from '../utils';
+import { parseStringOrDateToNumber, normalizeDate, normalizeMonthYear, parseSafeBool, safeJsonStringify, calculateRow, isDateStale, saveBulkPrevVolumes, readPrevMonthBulkMeta } from '../utils';
 
 interface UseWaterSyncProps {
   config: SystemConfig;
@@ -32,6 +32,7 @@ export const useWaterSync = ({
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
   const [lastAutoBackup, setLastAutoBackup] = useState<number>(0);
+  const prevVolAttemptedRef = useRef<number>(0);
 
   const handleSyncCloud = async (silent = false) => {
     console.log("handleSyncCloud called, silent:", silent);
@@ -348,6 +349,10 @@ export const useWaterSync = ({
         allCustomers = [...allCustomers, ...customers.filter(c => c.listType === 'list2')];
       }
 
+      if (result.prevVolumes?.map) {
+        saveBulkPrevVolumes(result.prevVolumes);
+      }
+
       setCustomers(allCustomers);
       if (!silent) showToast("Đã tải dữ liệu từ Cloud về máy!");
     } catch (e: any) { 
@@ -641,12 +646,46 @@ export const useWaterSync = ({
     }
   };
 
+  const syncPrevVolumes = async (): Promise<number> => {
+    const url = config.sheetUrl?.trim();
+    if (!url || !url.toLowerCase().includes('/exec')) return 0;
+    try {
+      const sep = url.includes('?') ? '&' : '?';
+      const res = await fetch(`${url}${sep}action=get_latest_history&t=${Date.now()}`, {
+        credentials: 'omit'
+      });
+      if (!res.ok) return 0;
+      const contentType = res.headers.get('content-type') || '';
+      if (contentType.includes('text/html')) return 0;
+      const result = await res.json();
+      if (result?.status === 'success' && result.map) {
+        return saveBulkPrevVolumes(result);
+      }
+      return 0;
+    } catch {
+      return 0;
+    }
+  };
+
+  // Tự động tải trước bảng số m³ tháng gần nhất (chỉ 1 lần nếu chưa có/cũ hơn 12 giờ, không ghi đè dữ liệu KH)
+  useEffect(() => {
+    const url = config.sheetUrl?.trim();
+    if (!url || !url.toLowerCase().includes('/exec')) return;
+    const meta = readPrevMonthBulkMeta();
+    const isFresh = meta && meta.count > 0 && Date.now() - meta.syncedAt < 12 * 60 * 60 * 1000;
+    if (isFresh) return;
+    if (Date.now() - prevVolAttemptedRef.current < 10 * 60 * 1000) return;
+    prevVolAttemptedRef.current = Date.now();
+    syncPrevVolumes();
+  }, [config.sheetUrl]);
+
   return {
     isSyncing,
     syncStatus,
     lastAutoBackup,
     handleSyncCloud,
     handleBackupCloud,
-    fetchCustomerHistory
+    fetchCustomerHistory,
+    syncPrevVolumes
   };
 };

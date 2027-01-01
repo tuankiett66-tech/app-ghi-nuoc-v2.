@@ -1,7 +1,7 @@
 
 import { useState, useEffect } from 'react';
 import { Customer, SystemConfig, WaterGroup, GroupMember, LossRecord, DailySupplyReading } from '../types';
-import { calculateRow, normalizeMonthYear, parseStringOrDateToNumber, safeJsonStringify, ensureUniqueIds, isDateStale, normalizeBankPayerText } from '../utils';
+import { calculateRow, normalizeMonthYear, parseStringOrDateToNumber, safeJsonStringify, ensureUniqueIds, isDateStale, normalizeBankPayerText, saveBulkPrevVolumes } from '../utils';
 
 export const useWaterData = () => {
   const [customers, setCustomersState] = useState<Customer[]>(() => {
@@ -269,19 +269,17 @@ export const useWaterData = () => {
     try {
       const now = new Date();
       const periodMonth = `${now.getMonth() + 1}/${now.getFullYear()}`;
-      const raw = localStorage.getItem('water_prev_month_cache_v1');
-      const cache = raw ? JSON.parse(raw) : {};
+      const volMap: Record<string, number> = {};
       customers.forEach(c => {
         const cleanMaKH = String(c.maKH || '').replace(/\u200B/g, '').trim();
         if (!cleanMaKH) return;
-        cache[`${c.listType}:${cleanMaKH}`] = {
-          found: true,
-          consumption: Number(c.volume) || 0,
-          periodLabel: periodMonth,
-          fetchedAt: Date.now()
-        };
+        volMap[`${c.listType}:${cleanMaKH}`] = Number(c.volume) || 0;
       });
-      localStorage.setItem('water_prev_month_cache_v1', JSON.stringify(cache));
+      saveBulkPrevVolumes({
+        list1Period: periodMonth,
+        list2Period: periodMonth,
+        map: volMap
+      });
     } catch {
       // ignore storage errors
     }
